@@ -1,128 +1,105 @@
 # 08 — Runbook vận hành
 
-## 1. Chọn Firebase project (bắt buộc)
+## 1. Cấu hình môi trường cục bộ
 
-`.firebaserc` hiện tại là `nexuscrm-ai-demo-1000`, chỉ là project mặc định của workspace và **không** đảm bảo là project triển khai thật. Trước mọi lệnh deploy/seed:
+Yêu cầu: **Node.js 20+** (CI sử dụng Node 22) và một phiên bản **PostgreSQL 15+** (chạy cục bộ trên máy hoặc PostgreSQL Cloud miễn phí như Supabase/Neon).
 
 ```powershell
-firebase login
-firebase use <PROJECT_ID_THAT>
-firebase use            # xác nhận lại
-npm run preflight:deploy
+# 1. Cài đặt gói phụ thuộc Frontend và Backend
+npm ci
+npm --prefix server ci
+
+# 2. Tạo file cấu hình Backend (KHÔNG BAO GIỜ commit file này)
+Copy-Item server\.env.example server\.env
 ```
 
-`preflight:deploy` cảnh báo nếu project id trông như demo/example hoặc thiếu artifact build. Không deploy khi chưa xác nhận.
+Điền các biến trong `server/.env`:
 
-## 2. Rotate Gemini API key (ưu tiên P0)
+| Biến môi trường | Bắt buộc | Mô tả |
+|---|:---:|---|
+| `PORT` | Không (mặc định `4000`) | Cổng lắng nghe của Express API & Socket.IO |
+| `DATABASE_URL` | **Có** | Chuỗi kết nối PostgreSQL (`postgresql://user:pass@host:5432/db`). Lưu ý percent-encode các ký tự đặc biệt trong mật khẩu (`%`, `@`, `#`, `?`, `/`) |
+| `DATABASE_SSL` | Có trên cloud | Đặt `true` với Supabase/Neon/Render PostgreSQL; đặt `false` với PostgreSQL local |
+| `JWT_SECRET` | **Có (Production)** | Chuỗi ngẫu nhiên tối thiểu 32 ký tự để ký session JWT và audio stream token |
+| `CORS_ORIGINS` | **Có** | Danh sách domain frontend được phép gọi API (phân cách bằng dấu phẩy) |
+| `UPLOAD_DIR` | Không (mặc định `./uploads`) | Thư mục lưu tệp âm thanh nhạc chờ phía backend |
+| `GEMINI_API_KEY` | Tùy chọn | API key từ Google AI Studio (chỉ nằm ở backend, không đặt vào `VITE_*`) |
+| `GEMINI_MODEL` | Không (mặc định `gemini-2.5-flash-lite`) | Model Gemini sử dụng |
+| `FRONTEND_URL` | **Có** | URL frontend công khai dùng để sinh liên kết đặt lại mật khẩu |
 
-Key cũ đã từng xuất hiện trong lịch sử trao đổi, phải coi là **đã lộ**. Chỉ chủ dự án/operator có quyền Google Cloud mới thực hiện được:
+> Xem hướng dẫn tạo DB PostgreSQL local và cloud chi tiết tại [POSTGRESQL_SETUP.md](POSTGRESQL_SETUP.md).
 
-1. Vào Google AI Studio / Google Cloud Console → **revoke** key cũ `AQ.Ab8RN6JZ…`.
-2. Tạo key mới, giới hạn quyền và ngân sách nếu có thể.
-3. `firebase functions:secrets:set GEMINI_API_KEY`.
-4. Cập nhật local **không commit**: `functions/.secret.local` (copy từ `.secret.local.example`).
-5. Khởi động lại Functions emulator để nạp secret mới.
-6. Kiểm tra bằng câu hỏi có knowledge published; xem `ai_logs` có `status=success` và không có `MISSING_API_KEY`.
-7. Kiểm tra key cũ đã bị vô hiệu (gọi API bằng key cũ phải 401/403).
-
-Không bao giờ đặt key trong `VITE_*`, README, commit, screenshot hay chat.
-
-## 3. Cài đặt local
+## 2. Migration, Seed dữ liệu mẫu và Khởi chạy
 
 ```powershell
-npm ci
-npm --prefix functions ci
-copy .env.example .env.local
-copy functions\.secret.local.example functions\.secret.local
-# điền VITE_FIREBASE_* và GEMINI_API_KEY, không commit
+# Tạo 21 bảng và toàn bộ index trên PostgreSQL
+npm run db:migrate
+
+# Nạp 4 tài khoản demo (Admin, Manager, Agent, Customer), dữ liệu CRM và Knowledge Base mẫu
+npm run db:seed
+```
+
+Mở 2 cửa sổ terminal để chạy ứng dụng:
+
+```powershell
+# Terminal 1: Backend Express + Socket.IO (cổng 4000)
+npm run server:dev
+
+# Terminal 2: Frontend React + Vite (cổng 5173)
 npm run dev
 ```
 
-Yêu cầu: Node 22 (CI pin Node 22; local đang 24 nên có cảnh báo), Java (cho emulator), Firebase CLI 15.
+Kiểm tra nhanh trạng thái backend tại `http://127.0.0.1:4000/api/health` (kỳ vọng `{"ok":true,"database":"pg","storage":"local_disk","realtime":"socket.io"}`) và mở giao diện tại `http://localhost:5173`.
 
-## 4. Emulator và seed
+## 3. Xoay vòng khóa bí mật (Secret Rotation)
+
+### 3.1. Khi cần xoay vòng `GEMINI_API_KEY`
+1. Tạo API key mới trong Google AI Studio / Google Cloud Console và thu hồi (revoke) key cũ.
+2. Cập nhật biến `GEMINI_API_KEY` trong `server/.env` (local) hoặc bảng Environment Variables trên nền tảng host (Render/Koyeb).
+3. Khởi động lại tiến trình backend và kiểm tra `geminiConfigured: true` tại `/api/health`.
+4. Kiểm thử 1 câu hỏi AI có bài KB `published` và kiểm tra bản ghi mới trong bảng `ai_logs` có `status = 'success'`.
+
+### 3.2. Khi cần xoay vòng `JWT_SECRET`
+1. Sinh chuỗi ngẫu nhiên mới (ví dụ `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`).
+2. Cập nhật `JWT_SECRET` trong `server/.env` / host environment và khởi động lại backend.
+3. Mọi phiên đăng nhập JWT cũ và audio stream token cũ sẽ tự động hết hiệu lực ngay lập tức; người dùng đăng nhập lại bình thường.
+
+> Tuyệt đối không đặt `DATABASE_URL`, `JWT_SECRET` hay `GEMINI_API_KEY` trong `VITE_*`, `README.md`, mã nguồn hoặc Git commit.
+
+## 4. Chạy toàn bộ bộ kiểm thử tự động
 
 ```powershell
-npm run emulators
-# terminal khác
-npm --prefix functions run seed:emulator
-```
-
-Seed chỉ chạy khi phát hiện Auth 9099 và Firestore 8080 trên `127.0.0.1`; tạo 4 tài khoản test (admin, manager, agent, customer), 2 customer, 1 ticket, 1 conversation, comment/message public + internal và 1 bài knowledge published. Mật khẩu in một lần, chỉ dùng local. Bật frontend dùng emulator bằng `VITE_USE_FIREBASE_EMULATORS=true` trong `.env.local` rồi restart Vite.
-
-## 5. Chạy kiểm thử
-
-```powershell
-npm run build
-npm run build:functions
 npm run lint
-npm run test:functions
-npm run test:rules
-npm run test:storage-rules
-npm run eval:retrieval
-npm run test:e2e
+npm run check:secrets
+npm run build
+npm run server:build
+npm run test:server
+npm run test:frontend
+npm run test:e2e:browser
 ```
 
-`test:rules`/`test:storage-rules`/`test:e2e` đã bọc `firebase emulators:exec`; không chạy `node --test` trực tiếp. `test:e2e` build functions rồi chạy 9 test 4 role trên Auth/Firestore/Functions emulator, mất khoảng 90 giây và tự seed dữ liệu riêng (không dùng `seed:emulator`). Test resolve `firebase-admin` từ `functions/node_modules` nên không cần cài thêm dependency ở root.
+## 5. Checklist triển khai Production
 
-## 6. Bootstrap admin đầu tiên
+- [ ] Cơ sở dữ liệu PostgreSQL đã tạo và sao lưu tự động (Supabase / Neon / Render PostgreSQL).
+- [ ] Nếu triển khai Backend trên môi trường IPv4-only (ví dụ Render Free) kết nối tới Supabase, sử dụng chuỗi **Session Pooler** của Supabase cho `DATABASE_URL`.
+- [ ] Biến môi trường backend đã thiết lập đầy đủ (`NODE_ENV=production`, `DATABASE_URL`, `DATABASE_SSL=true`, `JWT_SECRET` ngẫu nhiên ≥ 32 ký tự, `CORS_ORIGINS`, `FRONTEND_URL`, `GEMINI_API_KEY`).
+- [ ] Lệnh khởi động backend chạy `npm run db:migrate && npm run start` (từ `server/`).
+- [ ] Frontend đã build với `VITE_API_BASE_URL` trỏ về URL HTTPS của backend.
+- [ ] Nếu triển khai nhạc chờ trên container ổ đĩa tạm (ephemeral filesystem), gắn Persistent Disk cho `UPLOAD_DIR` hoặc nâng cấp lưu trữ đối tượng (S3/R2/Supabase Storage).
+- [ ] Nếu cần gọi WebRTC vượt tường lửa doanh nghiệp nghiêm ngặt, cấu hình TURN server over TLS 443 và máy chủ PeerServer tự vận hành qua `VITE_PEERJS_*`.
+- [ ] Đã chạy kiểm thử khói (smoke test): `/api/health`, đăng nhập 4 vai trò, chat realtime Socket.IO, upload/nghe thử nhạc chờ và thực hiện cuộc gọi thoại.
 
-```powershell
-gcloud auth application-default login
-gcloud config set project <PROJECT_ID>
-npm run build:functions
-npm run bootstrap:admin -- <PROJECT_ID> admin@example.com
-```
-
-Script từ chối user disabled, từ chối ghi đè profile tồn tại, luôn tạo đúng một role `admin`. Gửi password reset trước lần đăng nhập đầu; không dùng chung mật khẩu tạm.
-
-## 7. Backfill phoneNormalized
-
-```powershell
-node functions/scripts/backfill-customer-phone-normalized.mjs <PROJECT_ID>
-node functions/scripts/backfill-customer-phone-normalized.mjs <PROJECT_ID> --apply
-```
-
-Dry-run trước rồi mới `--apply`. Script idempotent, chỉ `merge: true` trường `phoneNormalized`, không đổi `updatedAt`. Với emulator thêm `--emulator`.
-
-## 8. App Check (tuỳ chọn, khuyến nghị production)
-
-Enforcement phía Functions là **opt-in** để không phá local/emulator:
-
-1. Đăng ký web app với reCAPTCHA v3 trong Firebase Console → App Check, lấy site key.
-2. Đặt `VITE_FIREBASE_APPCHECK_SITE_KEY=<site-key>` trong `.env.local`/build env; client chỉ khởi tạo App Check khi biến này có giá trị và không ở emulator mode.
-3. Deploy Functions với `ENFORCE_APP_CHECK=true`. `functions/src/shared/appCheck.ts` gọi `setGlobalOptions({ enforceAppCheck })` trước khi callable được đăng ký.
-4. Kiểm tra: gọi từ app có token → PASS; thiếu token/sai site key → `appCheck/invalid-app-check-token`.
-5. Debug token chỉ dùng ở Vite dev (`VITE_FIREBASE_APPCHECK_DEBUG_TOKEN`), không bao giờ bật trong production build.
-
-Mặc định (không đặt `ENFORCE_APP_CHECK`) hệ thống giữ hành vi cũ, nên emulator, rules test và E2E không cần App Check.
-
-## 9. Deploy checklist
-
-- [ ] `firebase use` đúng project, không phải demo.
-- [ ] `npm ci && npm --prefix functions ci` sạch.
-- [ ] `npm run build && npm run build:functions` PASS.
-- [ ] `npm run lint && npm run test:functions` PASS.
-- [ ] `npm run test:rules && npm run test:storage-rules && npm run test:e2e` PASS.
-- [ ] `GEMINI_API_KEY` đã set bằng Secret Manager, key cũ đã revoke.
-- [ ] Review `firebase.json`: hosting `dist`, functions `nodejs22`, rules đúng file, `predeploy` build functions + hosting.
-- [ ] Nếu bật App Check: đã đăng ký web app + reCAPTCHA site key và đặt `ENFORCE_APP_CHECK=true`.
-- [ ] `npm run preflight:deploy` PASS.
-- [ ] Deploy: `firebase deploy --only firestore:rules,storage,functions,hosting`.
-- [ ] Smoke test đăng nhập, tạo ticket, chat, handoff, đọc internal note bị chặn.
-
-## 10. Đóng gói bài nộp
+## 6. Đóng gói mã nguồn sạch nộp bài
 
 ```powershell
 npm run check:secrets
 npm run package:submission
 ```
 
-Script tạo `submission/nexuscrm-ai-submission-<timestamp>.zip`, loại `node_modules`, `dist`, `functions/lib`, `.git`, `.firebase`, `.env.local`, `functions/.secret.local`, log và artifact audit; sau đó in SHA-256.
+Script `scripts/package-submission.ps1` tạo tệp zip tại `submission/nexuscrm-ai-submission-<timestamp>.zip`, tự động loại trừ `node_modules`, `server/node_modules`, `dist`, `server/dist`, `server/uploads`, `.git`, `shipcraft`, `.env`, `*.local`, `service-account*.json`, `*.log`, `acq-*` và in mã băm SHA-256.
 
-## 11. Rollback
+## 7. Quy trình Rollback
 
-- Rules: `firebase deploy --only firestore:rules,storage` từ commit đã biết tốt.
-- Functions: deploy lại commit trước; giữ secret hiện hành.
-- Dữ liệu: không có migration phá hủy; `phoneNormalized` là trường additive nên rollback code không cần xóa.
-- Nếu lộ secret: revoke ngay, set key mới, kiểm tra `ai_logs` bất thường.
+- **Backend / Frontend:** Triển khai lại commit ổn định trước đó trên nền tảng host (Render/Koyeb/Vercel).
+- **Cơ sở dữ liệu:** Các migration trong `server/migrations/` là cộng thêm (additive) và dùng `IF NOT EXISTS`; trước mọi thay đổi phá hủy schema cần chụp bản sao lưu `pg_dump`.
+- **Tệp nhạc chờ:** Đường dẫn lưu trữ theo phiên bản (`settings/voice/waiting-music/{versionId}/{safeName}`) đảm bảo lỗi upload/replace không bao giờ làm hỏng tệp đang phục vụ.

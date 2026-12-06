@@ -1,43 +1,39 @@
-# Tài liệu NexusCRM AI
+# Tài liệu hệ thống NexusCRM AI
 
-Bộ tài liệu này mô tả hệ thống **đúng theo mã nguồn hiện tại** trong workspace, phục vụ nghiệm thu và bàn giao. Mọi hành vi được ghi kèm tên file/collection để người đọc đối chiếu.
+Bộ tài liệu này mô tả hệ thống **đúng theo mã nguồn hiện tại** trên nền tảng **React 19 + Express 5 + PostgreSQL + JWT + Socket.IO + PeerJS/WebRTC + Gemini AI**, phục vụ báo cáo, kiểm thử và nghiệm thu.
 
 ## Danh mục
 
 | # | Tài liệu | Nội dung |
-|---|----------|----------|
-| 01 | [Kiến trúc](01-architecture.md) | Thành phần, ranh giới tin cậy, luồng dữ liệu, giới hạn |
-| 02 | [Mô hình dữ liệu](02-data-model.md) | ERD, quan hệ collection/subcollection |
-| 03 | [Use case & tác nhân](03-use-cases.md) | UC-01…UC-15, điều kiện trước/sau, lỗi |
-| 04 | [Sequence diagram](04-sequence-diagrams.md) | Đăng nhập, tạo ticket, chat + AI, handoff, đổi trạng thái, provisioning |
-| 05 | [Ma trận phân quyền](05-permission-matrix.md) | 27 callables, đọc Firestore, Storage, collection backend-only |
-| 06 | [Từ điển dữ liệu](06-data-dictionary.md) | Từng trường, kiểu, nơi ghi |
-| 07 | [Báo cáo kiểm thử](07-test-report.md) | Bằng chứng build/lint/unit/rules/eval/E2E 4 role |
-| 08 | [Runbook vận hành](08-operations-runbook.md) | Chọn project, rotate secret, deploy, seed, đóng gói |
-| 09 | [Báo cáo nghiệm thu](09-acceptance-report.md) | Bảng T1–T16 và kết luận |
+|---|---|---|
+| 00 | [Cài đặt & Triển khai PostgreSQL](POSTGRESQL_SETUP.md) | Cài PostgreSQL cục bộ / cloud (Supabase, Neon), migration, seed và deploy miễn phí |
+| 01 | [Kiến trúc hệ thống](01-architecture.md) | Thành phần, ranh giới tin cậy, phân lớp backend Express, cấu hình AI & Realtime |
+| 02 | [Mô hình dữ liệu](02-data-model.md) | ERD quan hệ 21 bảng PostgreSQL, cô lập 3 tầng Voice Calling, chỉ mục và vòng đời |
+| 03 | [Use case & tác nhân](03-use-cases.md) | UC-01…UC-18 gồm CRM, Ticket, Chat Realtime, Chatbot AI, Voice Call và Nhạc chờ |
+| 04 | [Sequence diagram](04-sequence-diagrams.md) | Sơ đồ tuần tự đăng nhập JWT, tạo ticket, chat + AI + handoff, gọi thoại & nhạc chờ |
+| 05 | [Ma trận phân quyền](05-permission-matrix.md) | Toàn bộ 67 REST API endpoints, phòng Socket.IO theo vai trò, signed audio stream |
+| 06 | [Từ điển dữ liệu](06-data-dictionary.md) | Chi tiết từng cột, kiểu SQL, ràng buộc CHECK/FK trên cả 21 bảng PostgreSQL |
+| 07 | [Báo cáo kiểm thử](07-test-report.md) | Kết quả build, lint, unit/integration PostgreSQL, frontend test, Playwright E2E 3 trình duyệt & Benchmark AI |
+| 08 | [Runbook vận hành](08-operations-runbook.md) | Cấu hình `.env`, xoay vòng secret, migration/seed, kiểm thử, triển khai và đóng gói |
+| 09 | [Báo cáo nghiệm thu](09-acceptance-report.md) | Bảng tiêu chí nghiệm thu T1–T14 và kết luận bàn giao |
+| 10 | [Báo cáo Voice Calling & Nhạc chờ](voice-calling/VOICE_CALLING_IMPLEMENTATION_REPORT.md) | Thiết kế chi tiết tổng đài WebRTC/PeerJS 3 tầng và quản trị nhạc chờ phía Admin |
 
-## Cách tái lập bằng chứng
+## Cách tái lập bằng chứng kiểm thử
 
 ```powershell
 npm ci
-npm --prefix functions ci
-npm run build
-npm run build:functions
+npm --prefix server ci
 npm run lint
-npm run test:functions
-npm run test:rules
-npm run test:storage-rules
-npm run eval:retrieval
-npm run test:e2e
 npm run check:secrets
-npm run preflight:deploy
+npm run build
+npm run server:build
+npm run test:server
+npm run test:frontend
+npm run test:e2e:browser
 ```
 
-`npm run test:rules` và `npm run test:storage-rules` **bắt buộc** chạy qua `firebase emulators:exec` (đã cấu hình trong `package.json`). Chạy `node --test tests/*.mjs` trực tiếp sẽ thất bại vì không có emulator.
+## Quy ước kiến trúc
 
-## Quy ước
-
-- `functions/src` là backend Cloud Functions v2, runtime `nodejs22`.
-- `src` là SPA React; mọi thao tác ghi nhạy cảm đi qua callable, không ghi trực tiếp Firestore.
-- Firestore Rules chỉ bảo vệ **đọc phía client**; Admin SDK bỏ qua Rules nên kiểm tra quyền ở backend là bắt buộc.
-- Các giá trị như `nexuscrm-ai-demo-1000` trong `.firebaserc` là project mặc định của workspace, **không** đồng nghĩa project triển khai thật. Xem [runbook](08-operations-runbook.md).
+- `server/src/` là backend **Express 5 + TypeScript + PostgreSQL (`pg`) + Socket.IO**, chạy trên Node.js 20+ (CI chuẩn hóa Node 22).
+- `src/` là ứng dụng SPA React 19 + Vite; **100% thao tác đọc/ghi dữ liệu, phân quyền (RBAC), gọi Gemini AI và kiểm soát cuộc gọi đều đi qua Backend API**, tuyệt đối không truy vấn cơ sở dữ liệu hay giữ API key trên trình duyệt.
+- Các bài kiểm thử tự động (`npm run test:server`, `npm run test:e2e:browser`) dùng `PGlite` (`TEST_USE_PGLITE=true`) hoàn toàn cô lập trong bộ nhớ để đảm bảo tái lập nhanh và không ảnh hưởng dữ liệu PostgreSQL thật.

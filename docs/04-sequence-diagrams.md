@@ -1,164 +1,159 @@
 # 04 — Sequence diagram
 
-Các sơ đồ dùng Mermaid, phản ánh đúng callable và collection trong mã nguồn.
+Các sơ đồ tuần tự dưới đây phản ánh đúng luồng gọi REST API, Socket.IO và truy vấn PostgreSQL trong mã nguồn hiện tại (`server/src/` và `src/`).
 
-## 1. Đăng nhập và nạp hồ sơ
+## 1. Đăng nhập và xác thực JWT
 
 ```mermaid
 sequenceDiagram
   actor U as Người dùng
   participant SPA as React SPA
-  participant AUTH as Firebase Auth
-  participant FN as getMyProfile
-  participant FS as Firestore
-  U->>SPA: email + password
-  SPA->>AUTH: signInWithEmailAndPassword
-  AUTH-->>SPA: ID token + uid
-  SPA->>FN: callable (ID token)
-  FN->>AUTH: getUser(uid)
-  FN->>FS: users/{uid}.get()
-  alt profile hợp lệ, active, email khớp
-    FN-->>SPA: UserProfile
-    SPA->>FS: đọc dữ liệu theo Rules
-  else thiếu/sai profile hoặc disabled
-    FN-->>SPA: HttpsError tương ứng
+  participant API as Express Auth Router
+  participant PG as PostgreSQL
+  U->>SPA: Nhập email + mật khẩu
+  SPA->>API: POST /api/auth/login
+  API->>PG: SELECT users WHERE email_lower = $1
+  API->>API: bcrypt.compare(password, password_hash)
+  alt Mật khẩu đúng & is_active = TRUE
+    API->>PG: UPDATE users SET last_sign_in_at = NOW()
+    API->>API: signSessionToken(uid, role)
+    API-->>SPA: 200 { token, profile }
+    SPA->>SPA: Lưu token & mở kết nối Socket.IO (Bearer JWT)
+  else Sai thông tin hoặc tài khoản bị khóa
+    API-->>SPA: 401 INVALID_CREDENTIALS / 403 ACCOUNT_DISABLED
   end
 ```
 
-## 2. Tạo khách hàng
+## 2. Tạo khách hàng và ghi nhật ký kiểm toán
 
 ```mermaid
 sequenceDiagram
-  actor A as Admin/Manager/Agent
-  participant SPA
-  participant FN as createCustomer
-  participant FS as Firestore
-  A->>SPA: nhập hồ sơ
-  SPA->>FN: customerInputSchema
-  FN->>FN: requireRole(staff)
-  FN->>FN: chuẩn hóa email/tags
-  FN->>FS: users/{assignedAgentId}.get()
-  alt agent không tồn tại/inactive
-    FN-->>SPA: ASSIGNED_AGENT_NOT_FOUND
-  else hợp lệ
-    FN->>FS: batch create customers/{id}
-    FN->>FS: batch create customers/{id}/events
-    FN-->>SPA: customerId
+  actor S as Admin/Manager/Agent
+  participant SPA as React SPA
+  participant API as POST /api/customers
+  participant PG as PostgreSQL
+  S->>SPA: Nhập hồ sơ khách hàng
+  SPA->>API: JSON payload + Bearer JWT
+  API->>API: requireAuth + requireRole + Zod strict
+  API->>PG: Kiểm tra assigned_agent_id active & kiểm tra trùng email
+  alt Trùng email và chưa confirmDuplicate
+    API-->>SPA: 409 already-exists
+  else Hợp lệ
+    API->>PG: BEGIN TRANSACTION
+    API->>PG: INSERT INTO customers (...)
+    API->>PG: INSERT INTO customer_events (customer_created)
+    API->>PG: COMMIT
+    API-->>SPA: 201 { customerId }
   end
 ```
 
-## 3. Tạo ticket và cấp số
+## 3. Tạo ticket, cấp số tuần tự và tính SLA
 
 ```mermaid
 sequenceDiagram
   actor U as Customer/Staff
-  participant SPA
-  participant FN as createTicket
-  participant CNT as allocateTicketNumber
-  participant FS as Firestore
-  U->>SPA: subject/description/priority
-  SPA->>FN: createTicketSchema
-  FN->>FN: requireActiveProfile + kiểm tra role/scope
-  FN->>FS: customers/{customerId}.get()
-  FN->>CNT: transaction ticket_counters/tickets
-  CNT-->>FN: NX-YYYY-000001
-  FN->>FS: create tickets/{id}
-  FN->>FS: create tickets/{id}/events ticket_created
-  opt có assignedAgentId
-    FN->>FS: create events assigned
-  end
-  FN-->>SPA: ticketId + ticketNumber
+  participant SPA as React SPA
+  participant API as POST /api/tickets
+  participant PG as PostgreSQL
+  U->>SPA: Gửi subject, description, priority
+  SPA->>API: JSON payload + Bearer JWT
+  API->>API: requireAuth + kiểm tra phạm vi vai trò
+  API->>PG: BEGIN TRANSACTION
+  API->>PG: SELECT id FROM customers WHERE id = $1
+  API->>PG: INSERT/ON CONFLICT ticket_counters RETURNING value
+  API->>API: Tạo mã NX-YYYY-000001 & tính first_response_due_at
+  API->>PG: INSERT INTO tickets (...)
+  API->>PG: INSERT INTO ticket_events (ticket_created)
+  API->>PG: COMMIT
+  API-->>SPA: 201 { ticketId, ticketNumber }
 ```
 
-## 4. Chat + AI + handoff
+## 4. Chat Realtime + Trợ lý AI (Grounded RAG) + Chuyển nhân viên
 
 ```mermaid
 sequenceDiagram
   actor C as Customer
-  participant SPA
-  participant SM as sendMessage
-  participant AA as askAssistant
-  participant KR as retrieveKnowledge
-  participant G as Gemini
-  participant HH as requestAssistantHandoff
-  participant FS as Firestore
-  C->>SPA: gửi câu hỏi
-  SPA->>SM: sendMessage(conversationId, content)
-  SM->>FS: create messages + update lastMessageAt
-  SPA->>AA: askAssistant(question)
-  AA->>AA: rate limit + detectAssistantIntent
-  alt injection/ambiguous
-    AA-->>SPA: trả lời cố định, không gọi model
-  else câu hỏi hợp lệ
-    AA->>KR: retrieveKnowledge(question)
-    KR->>FS: query knowledge_articles status=published limit 50
-    alt không có snippet đạt ngưỡng 0.34
-      AA-->>SPA: grounded=false, requiresHandoff=true
-      SPA->>HH: requestAssistantHandoff
-      HH->>FS: tạo ticket source=chatbot (nếu chưa có)
-      HH->>FS: conversation status=waiting_agent
-    else có snippet
-      AA->>G: generateContent(context + question)
-      G-->>AA: answer + usage
-      AA->>FS: ai_logs (metadata)
-      AA-->>SPA: answer + citations
+  participant SPA as Portal Chat UI
+  participant API as Express AI/Chat Routers
+  participant PG as PostgreSQL
+  participant G as Google Gemini API
+  participant SIO as Socket.IO Server
+  C->>SPA: Gửi câu hỏi
+  SPA->>API: POST /api/conversations/:id/messages
+  API->>PG: INSERT conversation_messages + UPDATE conversations
+  API->>SIO: emit conversation:message (theo phòng RBAC)
+  SPA->>API: POST /api/ai/ask { question, conversationId }
+  API->>PG: enforceRateLimit (bảng rate_limits)
+  API->>API: detectAssistantIntent(question)
+  alt Prompt Injection / Câu hỏi mơ hồ / Yêu cầu gặp nhân viên
+    API->>PG: INSERT ai_logs + appendBotReply
+    API-->>SPA: Phản hồi an toàn (không gọi LLM)
+  else Câu hỏi hợp lệ
+    API->>PG: SELECT knowledge_articles WHERE status = 'published'
+    API->>API: rankKnowledgeArticles(question)
+    alt Không có bài viết đạt ngưỡng
+      API->>PG: INSERT ai_logs (insufficient_data)
+      API-->>SPA: grounded = false, requiresHandoff = true
+      SPA->>API: POST /api/ai/handoff
+      API->>PG: Tạo ticket (source = 'chatbot') + chuyển status = 'waiting_agent'
+      API->>SIO: emit conversations:changed
+    else Có bài viết phù hợp
+      API->>G: generateContent(KNOWLEDGE_GROUNDING_INSTRUCTION + context)
+      G-->>API: answer + token usage
+      API->>API: validateAiOutput(answer)
+      API->>PG: INSERT ai_logs + appendBotReply
+      API->>SIO: emit conversation:message
+      API-->>SPA: { answer, grounded: true, citations }
     end
   end
 ```
 
-## 5. Đổi trạng thái ticket
-
-```mermaid
-sequenceDiagram
-  actor S as Staff
-  participant FN as changeTicketStatus
-  participant FS as Firestore
-  S->>FN: ticketId + status mới
-  FN->>FS: tickets/{id}.get()
-  FN->>FN: assertTicketAccess + canTransitionTicketStatus
-  alt transition không hợp lệ
-    FN-->>S: INVALID_STATUS_TRANSITION
-  else hợp lệ
-    FN->>FS: update status, resolvedAt, firstResponseAt
-    FN->>FS: create tickets/{id}/events status_changed
-    FN-->>S: ok
-  end
-```
-
-## 6. Provision user
+## 5. Admin tải lên Nhạc chờ cuộc gọi (Thay thế an toàn theo phiên bản)
 
 ```mermaid
 sequenceDiagram
   actor A as Admin
-  participant FN as provisionUser
-  participant AUTH as Firebase Auth
-  participant FS as Firestore
-  A->>FN: email/displayName/role/teamId/customerId
-  FN->>FN: requireRole(admin) + Zod strict
-  FN->>AUTH: createUser
-  FN->>FS: users/{uid}.create(profile)
-  FN->>AUTH: generatePasswordResetLink
-  alt lỗi sau khi tạo Auth
-    FN->>FS: delete profile
-    FN->>AUTH: deleteUser
-    FN-->>A: USER_PROVISIONING_FAILED / CLEANUP_REQUIRED
-  else thành công
-    FN-->>A: uid + reset link
-  end
+  participant SPA as WaitingMusicPanel
+  participant API as POST /api/waiting-music/admin/upload
+  participant DISK as Local Disk Storage
+  participant PG as PostgreSQL
+  A->>SPA: Chọn file MP3/WAV/OGG (<= 10 MB, <= 5 phút)
+  SPA->>SPA: Kiểm tra sơ bộ định dạng & đọc thời lượng audio
+  SPA->>API: multipart/form-data + Bearer JWT
+  API->>API: requireRole('admin') + kiểm tra MIME, ext, size, magic bytes
+  API->>DISK: Ghi file mới vào settings/voice/waiting-music/{versionId}/{safeName}
+  API->>PG: BEGIN TRANSACTION (SELECT ... FOR UPDATE)
+  API->>PG: UPSERT waiting_music_settings (version + 1)
+  API->>PG: COMMIT
+  API->>DISK: Chỉ xóa file phiên bản cũ sau khi DB commit thành công
+  API-->>SPA: 201 { metadata + signed previewUrl }
 ```
 
-## 7. Knowledge publish → retrieval
+## 6. Cuộc gọi thoại WebRTC (Khách → Nhân viên) & Tự ngắt Nhạc chờ
 
 ```mermaid
 sequenceDiagram
-  actor M as Manager/Admin
-  participant KA as knowledgeArticles
-  participant FS as Firestore
-  participant AA as askAssistant
-  M->>KA: create/update article status=published
-  KA->>FS: knowledge_articles/{id}
-  Note over AA: về sau
-  AA->>FS: where status == published limit 50
-  FS-->>AA: bài published
-  AA->>AA: scoreArticle + ngưỡng 0.34
+  actor C as Customer Browser
+  participant API as Voice & Waiting Music API
+  participant PG as PostgreSQL
+  participant SIO as Socket.IO
+  actor AG as Agent Browser
+  C->>API: POST /api/voice/request-customer-call (ticketId XOR conversationId)
+  API->>PG: Tạo voice_calls + voice_call_routing + voice_call_handshakes + lock
+  API->>SIO: emit voice:changed tới Customer & Eligible Agents
+  C->>API: GET /api/waiting-music/active?callId=...
+  API->>PG: Xác nhận cuộc gọi chờ hợp lệ & nhạc chờ đang bật
+  API-->>C: { enabled: true, streamUrl (signed JWT) }
+  C->>API: GET /api/waiting-music/stream?token=... (HTTP Range)
+  Note over C: Phát nhạc chờ phía khách hàng (nhân viên KHÔNG nghe)
+  AG->>API: POST /api/voice/accept-customer-call
+  API->>PG: Cập nhật status = 'accepted' & cấp attemptId
+  API->>SIO: emit voice:changed
+  C->>API: POST /api/voice/authorize-outgoing-peer-call
+  AG->>API: POST /api/voice/authorize-incoming-peer-connection
+  C<<->>AG: Thiết lập luồng âm thanh WebRTC P2P (PeerJS)
+  C->>API: POST /api/voice/confirm-connected (mediaMetrics RTP)
+  AG->>API: POST /api/voice/confirm-connected (mediaMetrics RTP)
+  API->>PG: Cập nhật status = 'connected'
+  Note over C: Dừng nhạc chờ ngay lập tức khi có audio đàm thoại thật
 ```

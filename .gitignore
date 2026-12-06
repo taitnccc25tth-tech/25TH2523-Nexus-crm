@@ -28,6 +28,7 @@ submission/
 evidence/
 shipcraft/
 *.tsbuildinfo
+NEXUSCRM_AI_PEERJS_STAGE_0_5_*.md
 
 # Editor directories and files
 .vscode/*
