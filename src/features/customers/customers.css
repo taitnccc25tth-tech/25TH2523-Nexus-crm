@@ -1,0 +1,73 @@
+/* Shared helpers specific to the Customers module, aligned with global NexusCRM AI design tokens */
+
+.customer-avatar {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 9999px;
+  color: var(--accent-primary);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-border);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.customer-avatar.large {
+  width: 52px;
+  height: 52px;
+  flex-basis: 52px;
+  font-size: 16px;
+}
+
+.customer-activity-list {
+  display: grid;
+  gap: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.customer-activity-list > li {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 0 0 22px;
+}
+
+.customer-activity-list > li:last-child {
+  padding-bottom: 0;
+}
+
+.customer-activity-list > li:not(:last-child)::before {
+  position: absolute;
+  top: 30px;
+  bottom: 0;
+  left: 14px;
+  width: 1px;
+  background: var(--border-default);
+  content: '';
+}
+
+.customer-activity-marker {
+  z-index: 1;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  place-items: center;
+  border-radius: 9999px;
+  color: var(--accent-primary);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-border);
+}
+
+.customer-hidden-nav {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
