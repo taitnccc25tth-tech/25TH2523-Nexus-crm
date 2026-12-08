@@ -53,7 +53,7 @@ export function loadConfig(): ServerConfig {
     corsOrigins,
     uploadDir,
     geminiApiKey: (process.env.GEMINI_API_KEY ?? '').trim(),
-    geminiModel: (process.env.GEMINI_MODEL ?? 'gemini-2.5-flash-lite').trim(),
+    geminiModel: (process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite').trim(),
     frontendUrl: (process.env.FRONTEND_URL ?? 'http://localhost:5173').trim().replace(/\/+$/, ''),
     nodeEnv,
   }

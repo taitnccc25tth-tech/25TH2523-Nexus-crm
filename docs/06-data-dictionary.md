@@ -53,7 +53,7 @@ Bảng `customer_events`: `id (PK)`, `customer_id (FK CASCADE)`, `type` (`custom
 ## 5. `knowledge_articles`, `ai_logs`, `ai_feedback`, `rate_limits`
 
 - `knowledge_articles`: `id (PK)`, `title`, `content`, `category`, `keywords (TEXT[])`, `status` (`draft | published | archived`), `created_by`, `updated_by`, `created_at`, `updated_at`.
-- `ai_logs`: `id (PK)`, `action`, `uid`, `status`, `model`, `duration_ms`, `input_tokens`, `output_tokens`, `error_code`, `conversation_id`, `source_ids (TEXT[])`, `intent`, `confidence`, `handoff_reason`, `question_length`, `created_at` (tuyệt đối không lưu nội dung prompt, câu trả lời hay API key).
+- `ai_logs`: `id (PK)`, `action`, `uid`, `status`, `model`, `duration_ms`, `input_tokens`, `output_tokens`, `error_code`, `conversation_id`, `source_ids (TEXT[])`, `intent`, `confidence`, `handoff_reason`, `question_length`, `created_at` (không lưu nội dung prompt, câu trả lời hay API key).
 - `ai_feedback`: `id (PK)`, `uid`, `log_id`, `message_id`, `conversation_id`, `helpful (BOOLEAN)`, `comment`, `created_at`.
 - `rate_limits`: `key (PK)`, `uid`, `action`, `window_key (BIGINT)`, `count (INTEGER)`, `expire_at`, `updated_at`.
 

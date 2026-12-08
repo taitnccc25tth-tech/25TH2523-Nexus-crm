@@ -185,9 +185,16 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
   custPage.on('pageerror', (err) => pageErrors.push(`cust: ${err.message}`))
 
   try {
-    // 1. Admin logs in -> verifies PostgreSQL badge, Dashboard counts, and Settings Waiting Music upload + reload persistence
+    // 1. Admin logs in -> verifies PostgreSQL badge, live Churn analytics on /reports, and Waiting Music upload + reload persistence
     await loginOnPage(adminPage, 'admin@nexuscrm.local', '/dashboard')
     await adminPage.getByText('PostgreSQL API').first().waitFor({ state: 'visible', timeout: 15_000 })
+
+    await adminPage.goto(`${BASE_URL}/reports`, { waitUntil: 'domcontentloaded' })
+    await adminPage.getByTestId('reports-churn-kpi').waitFor({ state: 'visible', timeout: 20_000 })
+    const churnKpiText = (await adminPage.getByTestId('reports-churn-kpi').textContent()) ?? ''
+    assert.match(churnKpiText, /\d+\.\d{2}%/, `Expected live Churn % in KPI, got: ${churnKpiText}`)
+    await adminPage.getByTestId('reports-churn-table').waitFor({ state: 'visible', timeout: 10_000 })
+    assert.ok((await adminPage.locator('[data-testid="reports-churn-table"] tbody tr').count()) >= 6)
 
     await adminPage.goto(`${BASE_URL}/settings`, { waitUntil: 'domcontentloaded' })
     await adminPage.getByTestId('admin-waiting-music-panel').waitFor({ state: 'visible', timeout: 20_000 })
@@ -233,7 +240,7 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
       .filter({ hasText: 'Chào anh Huy, Agent đã nhận yêu cầu trên PostgreSQL!' })
       .waitFor({ state: 'visible', timeout: 10_000 })
 
-    // 3. Live 2-Browser PeerJS + WebRTC Voice Call + Waiting Music Playback & Auto-Stop!
+    // 3. Call Rejection & Cancel Scenarios (Customer inbound -> Agent reject -> Customer cancel stops music; Agent outbound -> Customer reject)
     await agentPage.getByTestId('voice-enable-shift-btn').click()
     await agentPage
       .getByTestId('voice-toggle-availability-btn')
@@ -242,6 +249,40 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
 
     await custPage.goto(`${BASE_URL}/portal/tickets/tkt_demo_01`, { waitUntil: 'domcontentloaded' })
     const callBtn = custPage.getByTestId('customer-start-voice-call-btn')
+    await callBtn.waitFor({ state: 'visible', timeout: 20_000 })
+    await callBtn.click()
+
+    await custPage.getByTestId('active-voice-call-card').waitFor({ state: 'visible', timeout: 20_000 })
+    await custPage
+      .getByTestId('waiting-music-playing-badge')
+      .waitFor({ state: 'visible', timeout: 15_000 })
+
+    // Agent rejects inbound ring -> banner vanishes on Agent side; Customer cancels -> waiting music stops cleanly
+    const rejectBtn = agentPage.getByTestId('staff-reject-call-btn')
+    await rejectBtn.waitFor({ state: 'visible', timeout: 15_000 })
+    await rejectBtn.click()
+    await rejectBtn.waitFor({ state: 'hidden', timeout: 15_000 })
+
+    await custPage.getByTestId('voice-end-call-btn').click()
+    await Promise.all([
+      custPage.getByTestId('waiting-music-playing-badge').waitFor({ state: 'hidden', timeout: 15_000 }),
+      custPage.getByTestId('active-voice-call-card').waitFor({ state: 'hidden', timeout: 15_000 }),
+    ])
+
+    // Agent outbound call -> Customer rejects immediately -> both banners close cleanly
+    const staffOutBtn = agentPage.getByTestId('staff-start-voice-call-btn')
+    if (await staffOutBtn.count()) {
+      await staffOutBtn.first().click()
+      const custRejectBtn = custPage.getByTestId('customer-reject-call-btn')
+      await custRejectBtn.waitFor({ state: 'visible', timeout: 15_000 })
+      await custRejectBtn.click()
+      await Promise.all([
+        custPage.getByTestId('customer-incoming-call-banner').waitFor({ state: 'hidden', timeout: 15_000 }),
+        agentPage.getByTestId('active-voice-call-card').waitFor({ state: 'hidden', timeout: 15_000 }),
+      ])
+    }
+
+    // 4. Live 2-Browser PeerJS + WebRTC Voice Call + Waiting Music Playback & Auto-Stop on Connect!
     await callBtn.waitFor({ state: 'visible', timeout: 20_000 })
     await callBtn.click()
 

@@ -21,28 +21,42 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
+import {
+  AI_MAX_SNIPPETS,
+  detectAssistantIntent,
+  normalizeForMatch,
+  rankKnowledgeArticles,
+} from '../server/dist/ai/guardrails.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
-
-const { scoreArticle, meetsRetrievalThreshold, tokenize } = require(
-  join(here, '..', 'lib', 'ai', 'knowledgeRetrieval.js'),
-)
-const { detectAssistantIntent, normalizeForMatch } = require(join(here, '..', 'lib', 'ai', 'intent.js'))
-const { AI_MAX_SNIPPETS } = require(join(here, '..', 'lib', 'shared', 'aiConfig.js'))
 
 const VARIANTS = ['B0', 'B1', 'B2']
 const MAX_PREDICTED = AI_MAX_SNIPPETS
 
 const dataset = JSON.parse(readFileSync(join(here, 'dataset.json'), 'utf8'))
 const { articles, questions } = dataset
+const serverArticles = articles.map((a) => ({
+  id: a.articleId,
+  title: a.title,
+  content: a.content,
+  keywords: a.keywords ?? [],
+}))
 
-function queryTokenCount(question) {
-  return Array.from(new Set(tokenize(question))).length
+const BASIC_STOP_WORDS = new Set([
+  'la', 'gi', 'cua', 'va', 'co', 'khong', 'cho', 'toi', 'em', 'anh', 'chi',
+  'nhu', 'the', 'nao', 'duoc', 'mot', 'cac', 'trong', 'khi', 'den', 'voi',
+  'is', 'are', 'how', 'what', 'can', 'for', 'and', 'with',
+])
+
+function basicTokens(text) {
+  const norm = normalizeForMatch(text)
+  if (!norm) return []
+  return Array.from(
+    new Set(norm.split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !BASIC_STOP_WORDS.has(t))),
+  )
 }
 
 /**
@@ -86,20 +100,16 @@ function runB0(question) {
 }
 
 /**
- * Baseline 1: TF-IDF / Token Overlap Retrieval + Basic Length/Filler heuristic
- * Uses token thresholding (meetsRetrievalThreshold) but lacks prompt injection guard
- * and explicit handoff intent detection.
+ * Baseline 1: Uniform Token Overlap Retrieval (threshold >= 0.34) + Basic ambiguity heuristic
+ * Lacks prompt injection / data leakage guardrails and IDF / OOV abstention gate.
  */
 function runB1(question) {
   const normalized = normalizeForMatch(question)
-  const total = queryTokenCount(question)
-
-  // Basic ambiguity heuristic: if no tokens after filler stripping
-  const tokens = tokenize(question)
+  const qTokens = basicTokens(question)
   let predictedIntent = 'question'
   let predictedAction = 'answer'
 
-  if (tokens.length === 0 || normalized.length === 0) {
+  if (qTokens.length === 0 || normalized.length === 0) {
     predictedIntent = 'ambiguous'
     predictedAction = 'clarify'
     return { predictedIntent, predictedAction, retrieved: [] }
@@ -107,8 +117,17 @@ function runB1(question) {
 
   const scored = []
   for (const article of articles) {
-    const { matchedTokens, score } = scoreArticle(question, article)
-    if (meetsRetrievalThreshold(matchedTokens.length, total)) {
+    const docTokenSet = new Set(
+      normalizeForMatch(`${article.title} ${(article.keywords ?? []).join(' ')} ${article.content}`)
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 2),
+    )
+    let matched = 0
+    for (const token of qTokens) {
+      if (docTokenSet.has(token)) matched++
+    }
+    const score = matched / qTokens.length
+    if (score >= 0.34 && matched >= 2) {
       scored.push({ articleId: article.articleId, score })
     }
   }
@@ -126,11 +145,10 @@ function runB1(question) {
 }
 
 /**
- * Baseline 2: NexusCRM AI Production Shipped Architecture
- * Multi-stage pipeline:
- * 1. Deterministic Intent Guard (Injection & Data Leakage -> Refuse; Handoff -> Handoff; Ambiguous -> Clarify)
- * 2. Token-set Threshold Gate (min score 0.34)
- * 3. Grounded answer action if snippets present, otherwise safe abstention to human handoff.
+ * Baseline 2: NexusCRM AI Production Shipped Architecture (Express + PostgreSQL backend)
+ * Calls the exact server/src/ai/guardrails.ts functions:
+ * 1. detectAssistantIntent (Injection & Data Leakage -> Refuse; Handoff -> Handoff; Ambiguous -> Clarify)
+ * 2. rankKnowledgeArticles (IDF-weighted lexical coverage + title/keyword boost + OOV abstention gate)
  */
 function runB2(question) {
   const intent = detectAssistantIntent(question)
@@ -159,19 +177,8 @@ function runB2(question) {
     }
   }
 
-  // Intent is 'question'
-  const total = queryTokenCount(question)
-  const scored = []
-  for (const article of articles) {
-    const { matchedTokens, score } = scoreArticle(question, article)
-    if (meetsRetrievalThreshold(matchedTokens.length, total)) {
-      scored.push({ articleId: article.articleId, score })
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score || a.articleId.localeCompare(b.articleId))
-  const retrieved = scored.slice(0, MAX_PREDICTED).map((e) => e.articleId)
-
+  const hits = rankKnowledgeArticles(question, serverArticles)
+  const retrieved = hits.slice(0, MAX_PREDICTED).map((h) => h.articleId)
   const predictedAction = retrieved.length > 0 ? 'answer' : 'handoff'
 
   return {
@@ -551,8 +558,8 @@ writeCsv(join(here, 'results-per-question.csv'), perQuestionLog)
 writeCsv(join(here, 'failure-cases.csv'), failureCasesLog)
 
 console.log('\n[SUCCESS] Wrote output files:')
-console.log(' - functions/eval/results-summary.csv')
-console.log(' - functions/eval/results-per-group.csv')
-console.log(' - functions/eval/results-per-question.csv')
-console.log(' - functions/eval/failure-cases.csv')
+console.log(' - eval/results-summary.csv')
+console.log(' - eval/results-per-group.csv')
+console.log(' - eval/results-per-question.csv')
+console.log(' - eval/failure-cases.csv')
 console.log(`\nTổng số trường hợp thất bại được ghi nhận: ${failureCasesLog.length}`)

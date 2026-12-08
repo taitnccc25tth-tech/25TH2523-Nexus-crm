@@ -1,7 +1,44 @@
 import { Router } from 'express'
 import { isManagerOrAdmin, requireAuth, requireRole } from '../auth/middleware.js'
+import {
+  calculateCompoundedChurnMetric,
+  calculateMonthlyChurnRate,
+  calculateQuarterlyCohortChurn,
+  normalizeToLifecycleRecord,
+  type ChurnInputCustomer,
+} from '../customers/churnCalculation.js'
+import {
+  buildLifecycleIntervals,
+  isExpiredTrial,
+  toDateOrNull,
+  type CustomerEventRecord,
+  type CustomerEventType,
+} from '../customers/customerDomain.js'
 import { getDb } from '../db/pool.js'
 import { asyncHandler } from '../errors.js'
+
+const HCM_OFFSET_MS = 7 * 60 * 60 * 1000
+
+function getHcmMonthWindow(refNow: Date, monthsBack: number): {
+  periodKey: string
+  start: Date
+  end: Date
+  isCurrentPeriod: boolean
+} {
+  const hcm = new Date(refNow.getTime() + HCM_OFFSET_MS)
+  const target = new Date(Date.UTC(hcm.getUTCFullYear(), hcm.getUTCMonth() - monthsBack, 1, 0, 0, 0))
+  const year = target.getUTCFullYear()
+  const monthIdx = target.getUTCMonth()
+  const periodKey = `${year}-${String(monthIdx + 1).padStart(2, '0')}`
+  const start = new Date(Date.UTC(year, monthIdx, 1, 0, 0, 0, 0) - HCM_OFFSET_MS)
+  const end = new Date(Date.UTC(year, monthIdx + 1, 1, 0, 0, 0, 0) - 1 - HCM_OFFSET_MS)
+  return {
+    periodKey,
+    start,
+    end,
+    isCurrentPeriod: monthsBack === 0,
+  }
+}
 
 export const dashboardRouter = Router()
 
@@ -77,6 +114,220 @@ dashboardRouter.get(
       totalCustomers: Number(customersRes.rows[0]?.cnt ?? 0),
       byStatus,
       byPriority,
+    })
+  }),
+)
+
+dashboardRouter.get(
+  '/reports/churn',
+  requireAuth,
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const rawMonths = Number(req.query.months ?? 6)
+    const monthsCount = Math.min(Math.max(Number.isFinite(rawMonths) ? Math.trunc(rawMonths) : 6, 3), 12)
+
+    const db = getDb()
+    const [custRes, eventsRes] = await Promise.all([
+      db.query<{
+        id: string
+        segment: string
+        customer_status: string
+        activated_at: Date | string | null
+        churned_at: Date | string | null
+        subscription_end_at: Date | string | null
+        created_at: Date | string
+      }>(
+        `SELECT id, segment, customer_status, activated_at, churned_at, subscription_end_at, created_at
+         FROM customers`,
+      ),
+      db.query<{
+        customer_id: string
+        type: string
+        effective_at: Date | string | null
+        trial_extension_days: number | null
+        created_at: Date | string
+      }>(
+        `SELECT customer_id, type, effective_at, trial_extension_days, created_at
+         FROM customer_events
+         WHERE type IN (
+           'customer_activated',
+           'customer_suspended',
+           'customer_resumed',
+           'customer_churned',
+           'customer_reactivated',
+           'trial_extended'
+         )
+         ORDER BY created_at ASC`,
+      ),
+    ])
+
+    const eventsByCustomer = new Map<
+      string,
+      Array<{
+        type: CustomerEventType
+        effectiveAt: Date | null
+        createdAt: Date | null
+        trialExtensionDays: number
+      }>
+    >()
+    for (const ev of eventsRes.rows) {
+      const list = eventsByCustomer.get(ev.customer_id) ?? []
+      list.push({
+        type: ev.type as CustomerEventType,
+        effectiveAt: toDateOrNull(ev.effective_at),
+        createdAt: toDateOrNull(ev.created_at),
+        trialExtensionDays: Number(ev.trial_extension_days ?? 0),
+      })
+      eventsByCustomer.set(ev.customer_id, list)
+    }
+
+    const now = new Date()
+    const churnInputs: ChurnInputCustomer[] = []
+    let totalPaidActive = 0
+    let totalPaidSuspended = 0
+    let totalPaidChurned = 0
+    let totalTrialLeads = 0
+    let expiredTrialDropoffCount = 0
+
+    for (const row of custRes.rows) {
+      const custEvents = eventsByCustomer.get(row.id) ?? []
+      const totalExtensionDays = custEvents.reduce((sum, ev) => sum + ev.trialExtensionDays, 0)
+      const createdAt = toDateOrNull(row.created_at)
+      const activatedAt = toDateOrNull(row.activated_at)
+      const churnedAt = toDateOrNull(row.churned_at)
+      const subscriptionEndAt = toDateOrNull(row.subscription_end_at)
+
+      if (row.segment === 'trial' || row.customer_status === 'lead') {
+        totalTrialLeads++
+        if (
+          isExpiredTrial(
+            { segment: row.segment, customerStatus: row.customer_status, createdAt },
+            14,
+            totalExtensionDays,
+            now,
+          )
+        ) {
+          expiredTrialDropoffCount++
+        }
+      } else if (row.customer_status === 'active') {
+        totalPaidActive++
+      } else if (row.customer_status === 'suspended') {
+        totalPaidSuspended++
+      } else if (row.customer_status === 'churned') {
+        totalPaidChurned++
+      }
+
+      const lifecycleEvents: CustomerEventRecord[] = custEvents.filter((ev) =>
+        [
+          'customer_activated',
+          'customer_suspended',
+          'customer_resumed',
+          'customer_churned',
+          'customer_reactivated',
+        ].includes(ev.type),
+      )
+
+      const hasActivationEvent = lifecycleEvents.some(
+        (e) => e.type === 'customer_activated' || e.type === 'customer_reactivated',
+      )
+
+      if (hasActivationEvent) {
+        const extracted = buildLifecycleIntervals(lifecycleEvents)
+        churnInputs.push({
+          customerId: row.id,
+          segment: row.segment,
+          customerStatus: row.customer_status,
+          intervals: extracted.intervals,
+          isMalformed: extracted.hasIntegrityError,
+        })
+      } else if (lifecycleEvents.some((e) => e.type === 'customer_churned') && activatedAt) {
+        const extracted = buildLifecycleIntervals([
+          { type: 'customer_activated', effectiveAt: activatedAt, createdAt: activatedAt },
+          ...lifecycleEvents,
+        ])
+        churnInputs.push({
+          customerId: row.id,
+          segment: row.segment,
+          customerStatus: row.customer_status,
+          intervals: extracted.intervals,
+          isMalformed: extracted.hasIntegrityError,
+        })
+      } else {
+        churnInputs.push(
+          normalizeToLifecycleRecord({
+            id: row.id,
+            segment: row.segment,
+            customerStatus: row.customer_status,
+            createdAt,
+            activatedAt,
+            churnedAt,
+            subscriptionEndAt,
+          }),
+        )
+      }
+    }
+
+    const monthly = []
+    for (let back = monthsCount - 1; back >= 0; back--) {
+      const win = getHcmMonthWindow(now, back)
+      const metric = calculateMonthlyChurnRate(churnInputs, win.start, win.end, win.periodKey)
+      monthly.push({
+        ...metric,
+        isCurrentPeriod: win.isCurrentPeriod,
+      })
+    }
+
+    // Prefer the latest completed period when current month (MTD) has 0 churns,
+    // while immediately reflecting churns that occur during the current month.
+    const validMonths = monthly.filter((m) => m.hasSufficientData)
+    const completedMonths = validMonths.filter((m) => !m.isCurrentPeriod)
+    const currentBucket = validMonths.find((m) => m.isCurrentPeriod)
+    const headlinePeriod =
+      currentBucket && currentBucket.churnedCount > 0
+        ? currentBucket
+        : (completedMonths[completedMonths.length - 1] ?? validMonths[validMonths.length - 1] ?? null)
+
+    const compounded = calculateCompoundedChurnMetric(validMonths)
+
+    // Last 3 calendar months window for strict quarterly cohort churn
+    const qStartWin = getHcmMonthWindow(now, 2)
+    const qEndWin = getHcmMonthWindow(now, 0)
+    const quarterlyCohortChurn = calculateQuarterlyCohortChurn(
+      churnInputs,
+      qStartWin.start,
+      qEndWin.end,
+      `${qStartWin.periodKey}..${qEndWin.periodKey}`,
+    )
+
+    const latestMonthlyRate = headlinePeriod?.churnRatePercent ?? 0
+    const latestRetentionRate =
+      headlinePeriod?.hasSufficientData ? Math.round((100 - latestMonthlyRate) * 100) / 100 : 0
+    const malformedRecordCount = monthly[monthly.length - 1]?.malformedRecordCount ?? 0
+
+    res.json({
+      timezone: 'Asia/Ho_Chi_Minh',
+      methodology: {
+        headline: 'strict_cohort',
+        multiPeriod: 'compounded',
+        scope: 'logo_churn',
+      },
+      summary: {
+        hasSufficientData: Boolean(headlinePeriod?.hasSufficientData),
+        latestPeriodKey: headlinePeriod?.periodKey ?? null,
+        latestIsCurrentPeriod: Boolean(headlinePeriod?.isCurrentPeriod),
+        latestMonthlyChurnRatePercent: latestMonthlyRate,
+        latestRetentionRatePercent: latestRetentionRate,
+        compoundedChurnRatePercent: compounded.compoundedRatePercent,
+        compoundedHasSufficientData: compounded.hasSufficientData,
+        quarterlyCohortChurn,
+        totalPaidActive,
+        totalPaidSuspended,
+        totalPaidChurned,
+        totalTrialLeads,
+        expiredTrialDropoffCount,
+        malformedRecordCount,
+      },
+      monthly,
     })
   }),
 )

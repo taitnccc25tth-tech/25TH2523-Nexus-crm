@@ -41,7 +41,7 @@ export async function generateGeminiText(input: {
   }
 
   const ai = new GoogleGenAI({ apiKey: serverConfig.geminiApiKey })
-  const model = serverConfig.geminiModel || 'gemini-2.5-flash-lite'
+  const model = serverConfig.geminiModel || 'gemini-3.5-flash-lite'
   let lastError: unknown = null
 
   for (let attempt = 0; attempt < 3; attempt++) {

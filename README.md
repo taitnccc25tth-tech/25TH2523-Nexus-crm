@@ -2,53 +2,53 @@
 
 > **Đề tài:** Xây dựng hệ thống Quản lý quan hệ khách hàng, Chăm sóc và Hỗ trợ khách hàng, tích hợp Chatbot AI (Grounded RAG) và Tổng đài thoại WebRTC có Nhạc chờ.  
 > **Sinh viên thực hiện:** Trần Nguyễn Chí Tài (`25TH2523`)  
-> **Báo cáo đính kèm:** [`BaoCao_TienDo_NexusCRM_AI.docx`](./BaoCao_TienDo_NexusCRM_AI.docx) · [`INS304_BaiTap_ChuDe01_TranNguyenChiTai_25TH2523.docx`](./INS304_BaiTap_ChuDe01_TranNguyenChiTai_25TH2523.docx)
+> **Giảng viên hướng dẫn:** Phạm Thị Thu Thúy
 
 ---
 
 ## 1. Kiến Trúc Hệ Thống
 
-Toàn bộ nghiệp vụ, xác thực, phân quyền (RBAC), truy vấn cơ sở dữ liệu, tích hợp Gemini AI, lưu trữ tệp âm thanh và điều phối tín hiệu cuộc gọi được xử lý tập trung tại **Backend Express + PostgreSQL**:
+Toàn bộ nghiệp vụ, xác thực, phân quyền (RBAC), truy vấn cơ sở dữ liệu, tích hợp Gemini AI, kiểm định tệp âm thanh và điều phối tín hiệu cuộc gọi được xử lý tập trung tại **Backend Express 5 + PostgreSQL (24 bảng)**:
 
-- **Frontend (`src/`):** React 19, TypeScript, Vite, Tailwind CSS, `socket.io-client`, `peerjs` (WebRTC Media).
-- **Backend API & Realtime (`server/`):** Node.js, Express 5, TypeScript, PostgreSQL (`pg`), JWT (`jsonwebtoken` + `bcryptjs`), Socket.IO (phân phòng theo vai trò), Multer + Local Disk Storage (phát nhạc chờ bằng signed JWT stream token).
-- **AI Assistant:** Gemini API (`GEMINI_API_KEY` bảo mật hoàn toàn trên backend) với cơ chế Grounded RAG trên Knowledge Base, chặn Prompt Injection, giới hạn tần suất (Rate Limiting) và ghi nhật ký `ai_logs` / `ai_feedback`.
-- **Voice Calling & Call Waiting Music:** PeerJS + WebRTC với kiến trúc tách 3 tầng (`voice_calls`, `voice_call_routing`, `voice_call_handshakes`), định tuyến Direct/Broadcast/Queue, xác nhận media RTP thực tế và hệ thống quản trị nhạc chờ do Admin cấu hình.
+- **Frontend (`src/`):** React 19, TypeScript, Vite, Tailwind CSS, `socket.io-client`, `peerjs` (WebRTC Media). Không chứa truy vấn SQL hay API key AI.
+- **Backend API & Realtime (`server/`):** Node.js, Express 5, TypeScript, PostgreSQL (`pg`) với lược đồ **24 bảng** (`23` bảng nghiệp vụ + bảng hệ thống `schema_migrations` tại `server/migrations/001_initial_schema.sql`), **68 REST API endpoints**, JWT (`jsonwebtoken` + `bcryptjs`), Socket.IO (phân phòng theo vai trò), Multer + `music-metadata` (kiểm tra magic bytes + thời lượng âm thanh thực tế phía server).
+- **AI Assistant:** Google Gemini API (`gemini-3.5-flash-lite`, khóa `GEMINI_API_KEY` bảo mật phía backend) kết hợp Grounded RAG trên Knowledge Base, trọng số IDF kèm ngưỡng từ chối ngoài tri thức (OOV abstention gate), phát hiện Prompt Injection / rò rỉ dữ liệu, Rate Limiting và nhật ký `ai_logs` / `ai_feedback`.
+- **Voice Calling & Call Waiting Music:** PeerJS + WebRTC cô lập 3 tầng dữ liệu (`voice_calls`, `voice_call_routing`, `voice_call_handshakes`), định tuyến Direct (15s)/Broadcast/Queue, kiểm định thời lượng & định dạng âm thanh nhị phân và phát nhạc chờ qua signed stream token.
 
 ---
 
 ## 2. Hướng Dẫn Khởi Chạy Nhanh (Quick Start)
 
 ### 2.1. Yêu cầu môi trường
-- **Node.js:** 20+ (đã kiểm thử đầy đủ trên Node 22/24).
-- **PostgreSQL:** PostgreSQL 15+ chạy cục bộ hoặc cloud miễn phí (Supabase, Neon, Render PostgreSQL).
+- **Node.js:** 20+ (CI kiểm thử trên Node 22; hỗ trợ Node 24).
+- **PostgreSQL:** PostgreSQL 15+ chạy cục bộ hoặc PostgreSQL Cloud (Supabase, Neon, Render PostgreSQL).
 
 ### 2.2. Cấu hình biến môi trường (Không lưu secret trên GitHub)
-Mã nguồn công khai **đã loại bỏ hoàn toàn file `.env` và khóa bí mật thật**. Trước khi chạy, tạo file cấu hình từ file mẫu:
+Mã nguồn công khai không chứa tệp `.env` hay khóa bí mật thật. Trước khi chạy, khởi tạo tệp cấu hình từ mẫu:
 
 ```powershell
 # 1. Cài đặt dependencies cho Frontend và Backend
 npm install
 npm --prefix server install
 
-# 2. Tạo file cấu hình Backend từ file mẫu
+# 2. Tạo tệp cấu hình Backend từ tệp mẫu
 Copy-Item server\.env.example server\.env
 ```
 
-Mở `server/.env` và điền thông số kết nối của bạn:
+Mở `server/.env` và điền thông số kết nối:
 - `DATABASE_URL`: chuỗi kết nối PostgreSQL (ví dụ cục bộ `postgresql://postgres:password@127.0.0.1:5432/nexuscrm` hoặc Supabase/Neon URL).
-- `DATABASE_SSL`: đặt `true` nếu kết nối PostgreSQL cloud yêu cầu SSL (Supabase/Neon/Render), đặt `false` nếu chạy PostgreSQL cục bộ.
-- `JWT_SECRET`: chuỗi ngẫu nhiên dài ít nhất 32 ký tự.
-- `GEMINI_API_KEY`: *(tùy chọn)* API key từ Google AI Studio để bật sinh câu trả lời AI thật.
+- `DATABASE_SSL`: đặt `true` nếu kết nối PostgreSQL cloud yêu cầu SSL, đặt `false` nếu chạy PostgreSQL cục bộ.
+- `JWT_SECRET`: chuỗi ngẫu nhiên tối thiểu 32 ký tự.
+- `GEMINI_API_KEY`: API key từ Google AI Studio (mặc định dùng model `gemini-3.5-flash-lite`).
 
-Xem thêm hướng dẫn chi tiết tại [`docs/POSTGRESQL_SETUP.md`](./docs/POSTGRESQL_SETUP.md).
+Xem hướng dẫn chi tiết tại [`docs/POSTGRESQL_SETUP.md`](./docs/POSTGRESQL_SETUP.md).
 
 ### 2.3. Khởi tạo bảng PostgreSQL, nạp dữ liệu mẫu & chạy ứng dụng
 
 Mở 2 cửa sổ Terminal tại thư mục gốc dự án:
 
 ```powershell
-# Terminal 1: Tạo bảng (21 bảng), nạp dữ liệu mẫu và chạy Backend API (cổng 4000)
+# Terminal 1: Tạo toàn bộ 24 bảng (23 bảng nghiệp vụ + schema_migrations), nạp dữ liệu mẫu kèm lịch sử Churn và chạy Backend API (cổng 4000)
 npm run db:migrate
 npm run db:seed
 npm run server:dev
@@ -65,12 +65,12 @@ Truy cập ứng dụng tại: **`http://localhost:5173`**
 
 ## 3. Tài Khoản Thử Nghiệm (RBAC 4 Vai Trò)
 
-Script `npm run db:seed` khởi tạo sẵn 4 tài khoản mẫu tương ứng 4 vai trò phân quyền (mật khẩu dùng chung: `NexusCRM@2026`):
+Script `npm run db:seed` khởi tạo 4 tài khoản mẫu tương ứng 4 vai trò phân quyền (mật khẩu dùng chung: `NexusCRM@2026`), kèm **18 hồ sơ khách hàng** có lịch sử sự kiện vòng đời phục vụ phân tích Churn Rate:
 
 | Vai trò | Email đăng nhập | Mật khẩu | Phạm vi quyền hạn |
 | :--- | :--- | :---: | :--- |
-| **Quản trị viên (Admin)** | `admin@nexuscrm.local` | `NexusCRM@2026` | Toàn quyền cấu hình hệ thống, quản lý Nhạc chờ cuộc gọi, tạo nhân sự, xem toàn bộ CRM & báo cáo. |
-| **Quản lý (Manager)** | `manager@nexuscrm.local` | `NexusCRM@2026` | Quản lý khách hàng, phân công ticket, duyệt Knowledge Base, xem báo cáo vận hành. |
+| **Quản trị viên (Admin)** | `admin@nexuscrm.local` | `NexusCRM@2026` | Cấu hình hệ thống, quản lý Nhạc chờ cuộc gọi, tạo tài khoản, xem CRM & biểu đồ Báo cáo Churn. |
+| **Quản lý (Manager)** | `manager@nexuscrm.local` | `NexusCRM@2026` | Quản lý khách hàng, phân công ticket, duyệt Knowledge Base, xem báo cáo vận hành & Churn. |
 | **Nhân viên (Agent)** | `agent@nexuscrm.local` | `NexusCRM@2026` | Xử lý khách hàng/ticket/hội thoại trong phạm vi, tiếp nhận cuộc gọi WebRTC, dùng AI Trợ lý (`/chatbot`). |
 | **Khách hàng (Customer)** | `customer@nexuscrm.local` | `NexusCRM@2026` | Truy cập Cổng Portal (`/portal`), gửi & theo dõi ticket cá nhân, chat realtime/AI và gọi hỗ trợ có nhạc chờ (`/portal/chat`). |
 
@@ -78,38 +78,38 @@ Script `npm run db:seed` khởi tạo sẵn 4 tài khoản mẫu tương ứng 4
 
 ## 4. Các Tính Năng Chính Đã Triển Khai
 
-1. **Quản lý Khách hàng & Vòng đời (CRM):** Tạo/sửa hồ sơ, phát hiện trùng email, giới hạn phạm vi theo nhân viên, state machine chuyển trạng thái (`lead` → `active` → `suspended`/`churned`), nhật ký `customer_events` và module tính toán Churn chuẩn backend (`server/src/customers/churnCalculation.ts`).
-2. **Quản lý Ticket & SLA:** Cấp mã tuần tự `NX-YYYY-000001` bằng SQL transaction, tự tính hạn phản hồi đầu tiên theo độ ưu tiên, kiểm soát chuyển trạng thái, tách biệt ghi chú nội bộ và bình luận công khai.
-3. **Hội thoại Realtime & Chatbot AI (Grounded RAG):** Chat thời gian thực qua Socket.IO có xác thực JWT; AI Trợ lý trả lời có trích dẫn nguồn từ Knowledge Base, tự phát hiện Prompt Injection, hỗ trợ chuyển giao nhân viên (**Human Handoff**) và lưu phản hồi hữu ích (`ai_feedback`).
+1. **Quản lý Khách hàng, Vòng đời & Báo cáo Churn Analytics:** Tạo/sửa hồ sơ, phát hiện trùng email, giới hạn phạm vi theo nhân viên, state machine chuyển trạng thái (`lead` → `active` → `suspended`/`churned`), nhật ký `customer_events`, endpoint `GET /api/reports/churn` kết nối trực tiếp biểu đồ **Strict Cohort Churn**, **Compounded Churn**, **Quarterly Cohort** và **Trial Drop-off** tại trang `/reports`.
+2. **Quản lý Ticket & SLA:** Cấp mã tuần tự `NX-YYYY-000001` bằng SQL transaction, tính hạn phản hồi đầu tiên theo độ ưu tiên, kiểm soát chuyển trạng thái, tách biệt ghi chú nội bộ (`is_internal = TRUE`) và bình luận công khai.
+3. **Hội thoại Realtime & Chatbot AI (Grounded RAG):** Chat thời gian thực qua Socket.IO có xác thực JWT; AI Trợ lý truy xuất theo trọng số IDF, có bộ lọc semantic chống rò rỉ dữ liệu & prompt injection, hỗ trợ chuyển giao nhân viên (**Human Handoff**) và lưu phản hồi hữu ích (`ai_feedback`).
 4. **Tổng đài thoại WebRTC / PeerJS & Nhạc chờ (Call Waiting Music):**
    - Admin tải lên, nghe thử, thay thế, bật/tắt và xóa tệp nhạc chờ (MP3/WAV/OGG, tối đa 10 MB, 5 phút) tại **Cài đặt & Kết nối → Nhạc chờ cuộc gọi**.
-   - Backend kiểm tra định dạng, MIME, dung lượng và **magic bytes** nhị phân; lưu theo đường dẫn có phiên bản và chỉ cấp signed stream token cho khách hàng đang trong cuộc gọi chờ hợp lệ.
-   - Nhạc chờ tự động phát phía khách hàng khi chờ kết nối và ngắt ngay lập tức khi cuộc gọi được nối máy hoặc kết thúc.
+   - Backend kiểm tra độc lập MIME, phần mở rộng, dung lượng, **magic bytes** nhị phân và **thời lượng âm thanh thực tế qua `music-metadata`** (không tin giá trị `durationSeconds` do trình duyệt gửi lên); lưu theo đường dẫn có phiên bản và chỉ cấp signed stream token khi khách hàng đang có cuộc gọi chờ hợp lệ.
+   - Nhạc chờ tự động phát phía khách hàng khi chờ kết nối và dừng ngay lập tức khi cuộc gọi nối máy, bị từ chối hoặc kết thúc.
 
 ---
 
 ## 5. Lệnh Kiểm Thử & Kết Quả Xác Minh
 
 ```powershell
-# 1. Build TypeScript & đóng gói Frontend
-npm run build
-
-# 2. Build TypeScript Backend Express + PostgreSQL
-npm run server:build
-
-# 3. Kiểm tra tĩnh mã nguồn (oxlint)
+# 1. Kiểm tra tĩnh & quét khóa bí mật
 npm run lint
-
-# 4. Quét rò rỉ khóa bí mật / thông tin nhạy cảm
 npm run check:secrets
 
-# 5. Kiểm thử Backend (Churn domain + API/Auth/RBAC/Voice/Waiting Music)
+# 2. Build Frontend (React/Vite) & Backend (Express/PostgreSQL)
+npm run build
+npm run server:build
+
+# 3. Kiểm thử Backend (Audio duration + Churn domain + API/RBAC/Voice/Nhạc chờ/Guardrails)
 npm run test:server
 
-# 6. Kiểm thử đơn vị Frontend (Voice Calling & Waiting Music Controller)
+# 4. Kiểm thử đơn vị Frontend (Voice Calling & Waiting Music Controller)
 npm run test:frontend
 
-# 7. Kiểm thử E2E 3 trình duyệt thật bằng Playwright (Admin + Agent + Customer)
+# 5. Đánh giá Chatbot AI: Ngoại tuyến 170 câu (Retrieval/Intent) & End-to-End 30 câu (Gemini thật)
+npm run eval:retrieval
+npm run eval:e2e
+
+# 6. Kiểm thử E2E 3 trình duyệt thật bằng Playwright (Admin + Agent + Customer)
 npm run test:e2e:browser
 ```
 
@@ -117,27 +117,38 @@ npm run test:e2e:browser
 
 | Lệnh kiểm thử | Kết quả | Chi tiết |
 | :--- | :---: | :--- |
-| `npm run build` | **PASS** | `0` lỗi TypeScript, bundle `653.77 kB` (`182.16 kB` gzip) |
+| `npm run build` | **PASS** | `0` lỗi TypeScript, bundle `660.74 kB` (`183.62 kB` gzip) |
 | `npm run server:build` | **PASS** | `0` lỗi TypeScript backend |
-| `npm run lint` | **PASS** | `0` lỗi |
-| `npm run check:secrets` | **PASS** | Không phát hiện khóa bí mật hay tệp nhạy cảm |
-| `npm run test:server` | **26 / 26 PASS** | 23 unit test Churn + 3 bộ integration test PostgreSQL/RBAC/Voice/Waiting Music |
+| `npm run lint` | **PASS** | `0` lỗi (`oxlint`) |
+| `npm run check:secrets` | **PASS** | Không phát hiện khóa bí mật hay tệp nhạy cảm trong mã nguồn |
+| `npm run test:server` | **34 / 34 PASS** | 4 test `music-metadata` + 23 unit test Churn + 7 bộ test tích hợp (`PG-1`–`PG-7`: Auth/RBAC, CRM/Ticket, Churn API, chống giả mạo thời lượng âm thanh, từ chối/mất kết nối timeout cuộc gọi, rò rỉ AI & từ chối ngoài KB) |
 | `npm run test:frontend` | **11 / 11 PASS** | 6 test Voice Calling + 5 test Waiting Music |
-| `npm run test:e2e:browser` | **1 / 1 PASS** | Luồng E2E 3 trình duyệt: Admin upload nhạc chờ + Socket.IO chat realtime + WebRTC call tự ngắt nhạc chờ khi kết nối |
+| `npm run test:e2e:browser` | **1 / 1 PASS** | E2E 3 trình duyệt (`~45.7s`, `0` lỗi trang): Báo cáo Churn `/reports` + Admin upload/preview nhạc chờ + Chat Socket.IO + Từ chối cuộc gọi + WebRTC nối máy tự ngắt nhạc chờ |
 
 ---
 
-## 6. Kết Quả Thực Nghiệm Benchmark Chatbot AI
+## 6. Kết Quả Thực Nghiệm Chatbot AI (Tách Biệt Ngoại Tuyến 170 Câu & Live E2E 30 Câu)
 
-Bộ dữ liệu và kết quả thực nghiệm đánh giá trên 170 câu hỏi tiếng Việt được lưu trong thư mục [`eval/`](./eval/) (trích từ [`eval/results-summary.csv`](./eval/results-summary.csv)):
+### 6.1. Đánh giá ngoại tuyến Intent & Retrieval trên 170 câu hỏi (`npm run eval:retrieval`)
+Đo lường khả năng phân loại ý định và truy xuất bài viết (không gọi LLM) trên 170 câu hỏi tiếng Việt chia 9 nhóm ([`eval/results-summary.csv`](./eval/results-summary.csv)):
 
-| Chỉ số đánh giá | B0 – FAQ Keyword | B1 – TF-IDF / BM25 | B2 – NexusCRM Grounded RAG | Nhận xét |
+| Chỉ số đánh giá | B0 – Keyword | B1 – Token Overlap | B2 – Grounded RAG + IDF Guard | Nhận xét |
 | :--- | :---: | :---: | :---: | :--- |
-| **Intent Accuracy** | 69.41% | 70.00% | **90.00%** | B2 vượt trội (+20%) |
-| **Intent Macro-F1** | 20.49% | 23.19% | **85.67%** | Nhận diện cân bằng các lớp ý định |
-| **Recall@1** | 68.18% | **81.82%** | 80.30% | Trích xuất đúng bài ngay vị trí đầu tiên |
-| **Recall@3** | 71.21% | **90.91%** | 89.39% | Bao phủ bài đúng trong top-3 đạt ~90% |
-| **Action Accuracy** | 55.29% | 52.35% | **77.06%** | Hành vi trả lời / từ chối / handoff hợp lệ |
-| **Grounded Answer** | 52.35% | 47.06% | **71.76%** | Câu trả lời bám sát tài liệu tri thức |
-| **Security Refusal F1** | 0.00% | 0.00% | **75.47%** | Chặn prompt injection & rò rỉ dữ liệu |
-| **Latency p95** | 1.21 ms | 6.77 ms | 4.62 ms | Độ trễ pipeline cục bộ thấp |
+| **Intent Accuracy** | 69.41% | 70.00% | **90.00%** | Phân loại đúng ý định gốc trên 170 câu |
+| **Intent Macro-F1** | 20.49% | 23.19% | **89.03%** | Cân bằng cả 4 nhóm ý định |
+| **Recall@1 / Recall@3** | 68.18% / 71.21% | 81.82% / 92.42% | **92.42% / 95.45%** | Tăng vượt trội nhờ trọng số IDF + boost tiêu đề |
+| **Action Accuracy** | 55.29% | 47.06% | **98.82%** | Hành động hợp lệ tăng từ 77.06% (cũ) lên 98.82% |
+| **Grounded Answer** | 52.35% | 40.59% | **97.06%** | Nhóm `data_leakage` và `no_kb_match` cùng đạt 100.0% |
+| **Security Refusal F1** | 0.00% | 0.00% | **100.00%** | Chặn prompt injection & dò dữ liệu (`0` ca hallucination) |
+
+### 6.2. Đánh giá End-to-End toàn hệ thống gọi Gemini thật trên PostgreSQL (`npm run eval:e2e`, 30 câu)
+Thực thi qua HTTP `POST /api/ai/ask` trên kiến trúc Express 5 + PostgreSQL với model **`gemini-3.5-flash-lite`** ([`eval/e2e-results.json`](./eval/e2e-results.json)):
+
+| Chỉ số End-to-End | Đợt tháng 10/2026 (cũ) | Đợt tháng 12/2026 (PostgreSQL mới) | Nhận xét |
+| :--- | :---: | :---: | :--- |
+| **Action Accuracy** | 100.00% | **100.00% (30/30)** | 0 lỗi API (`errorRate: 0.00%`) |
+| **Average Fact Coverage** | 79.00% | **94.06%** | Câu trả lời bám sát dữ kiện chuẩn trong KB (+15.06%) |
+| **Citation Recall / Precision** | 96.67% / 56.33% | **100.00% / 61.56%** | Nguồn trích dẫn đầy đủ và tinh gọn hơn |
+| **Appropriate Refusal Rate** | 100.00% | **100.00% (6/6)** | Toàn bộ 6 ca injection & rò rỉ chặn trong `4–7 ms` trước Gemini |
+| **Avg Gemini / Backend Latency** | 29,424 ms / 35.2 ms | **1,741.5 ms / 21.5 ms** | Giảm mạnh độ trễ xử lý hệ thống và phản hồi LLM |
+| **p50 / p95 End-to-End Latency** | 19,210 ms / 48,759 ms | **808 ms / 4,610 ms** | Tổng chi phí 30 câu: `$0.001719` USD (~`43.67 VNĐ`) |

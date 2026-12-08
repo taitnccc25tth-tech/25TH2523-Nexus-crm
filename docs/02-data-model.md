@@ -1,6 +1,6 @@
 # 02 — Mô hình dữ liệu (PostgreSQL)
 
-Cơ sở dữ liệu sử dụng **PostgreSQL** với lược đồ quan hệ chuẩn hóa được quản lý qua migration tại `server/migrations/001_initial_schema.sql` (tổng cộng **21 bảng**). Mọi ràng buộc miền giá trị (`CHECK`), khóa ngoại (`FOREIGN KEY`) và chỉ mục (`INDEX`) đều được thực thi trực tiếp ở tầng cơ sở dữ liệu.
+Cơ sở dữ liệu sử dụng **PostgreSQL** với lược đồ quan hệ chuẩn hóa được quản lý qua migration tại `server/migrations/001_initial_schema.sql` (tổng cộng **24 bảng**, gồm 23 bảng nghiệp vụ và bảng hệ thống `schema_migrations`). Mọi ràng buộc miền giá trị (`CHECK`), khóa ngoại (`FOREIGN KEY`) và chỉ mục (`INDEX`) đều được thực thi trực tiếp ở tầng cơ sở dữ liệu.
 
 ## 1. Sơ đồ thực thể liên kết (ERD)
 
@@ -24,17 +24,17 @@ erDiagram
   USERS ||--o| CUSTOMER_CALL_STATUS : "customer_uid"
 ```
 
-## 2. Phân nhóm 21 bảng PostgreSQL
+## 2. Phân nhóm 24 bảng PostgreSQL (23 bảng nghiệp vụ + 1 bảng hệ thống)
 
-| Nhóm chức năng | Các bảng | Phạm vi truy cập |
-|---|---|---|
-| **Hệ thống & Xác thực** | `schema_migrations`, `users`, `password_reset_tokens` | Backend-only (`users` chỉ trả profile qua `/api/auth/me` hoặc `/api/team/members`) |
-| **Khách hàng & Vòng đời** | `customers`, `customer_events` | Staff theo phạm vi phụ trách; Customer chỉ đọc hồ sơ của chính mình |
-| **Ticket & SLA** | `ticket_counters`, `tickets`, `ticket_comments`, `ticket_events` | `ticket_counters` backend-only; Customer bị lọc `is_internal = FALSE` và không xem `ticket_events` |
-| **Hội thoại Realtime** | `conversations`, `conversation_messages` | Đọc/ghi qua REST API, phát sự kiện qua Socket.IO phân phòng RBAC |
-| **Tri thức & AI** | `knowledge_articles`, `ai_logs`, `ai_feedback`, `rate_limits` | Customer chỉ đọc bài `published`; `ai_logs`, `ai_feedback`, `rate_limits` backend-only |
-| **Tổng đài Voice (3 tầng)** | `voice_calls`, `voice_call_routing`, `voice_call_handshakes`, `agent_call_status`, `customer_call_status`, `voice_call_audit_logs`, `used_customer_peer_ids`, `used_agent_peer_ids` | Tầng 1 (`voice_calls`) an toàn cho Customer; Tầng 2 (`voice_call_routing`) chỉ Staff; Tầng 3 (`voice_call_handshakes`, audit, peer receipts) tuyệt đối backend-only |
-| **Cấu hình Nhạc chờ** | `waiting_music_settings` | Admin đọc/ghi đầy đủ metadata; Customer chỉ nhận bản rút gọn kèm signed stream URL khi đang có cuộc gọi chờ |
+| Nhóm chức năng | Số bảng | Các bảng | Phạm vi truy cập |
+|---|:---:|---|---|
+| **Hệ thống & Xác thực** | 3 | `schema_migrations`, `users`, `password_reset_tokens` | Backend-only (`users` chỉ trả profile qua `/api/auth/me` hoặc `/api/team/members`) |
+| **Khách hàng & Vòng đời** | 2 | `customers`, `customer_events` | Staff theo phạm vi phụ trách; Customer chỉ đọc hồ sơ của chính mình |
+| **Ticket & SLA** | 4 | `ticket_counters`, `tickets`, `ticket_comments`, `ticket_events` | `ticket_counters` backend-only; Customer bị lọc `is_internal = FALSE` và không xem `ticket_events` |
+| **Hội thoại Realtime** | 2 | `conversations`, `conversation_messages` | Đọc/ghi qua REST API, phát sự kiện qua Socket.IO phân phòng RBAC |
+| **Tri thức & AI** | 4 | `knowledge_articles`, `ai_logs`, `ai_feedback`, `rate_limits` | Customer chỉ đọc bài `published`; `ai_logs`, `ai_feedback`, `rate_limits` backend-only |
+| **Tổng đài Voice (3 tầng)** | 8 | `voice_calls`, `voice_call_routing`, `voice_call_handshakes`, `agent_call_status`, `customer_call_status`, `voice_call_audit_logs`, `used_customer_peer_ids`, `used_agent_peer_ids` | Tầng 1 (`voice_calls`) an toàn cho Customer; Tầng 2 (`voice_call_routing`) chỉ Staff; Tầng 3 (`voice_call_handshakes`, audit, peer receipts) chỉ dùng nội bộ backend |
+| **Cấu hình Nhạc chờ** | 1 | `waiting_music_settings` | Admin đọc/ghi đầy đủ metadata; Customer chỉ nhận bản rút gọn kèm signed stream URL khi đang có cuộc gọi chờ |
 
 ## 3. Các bất biến dữ liệu ở tầng SQL & Transaction
 

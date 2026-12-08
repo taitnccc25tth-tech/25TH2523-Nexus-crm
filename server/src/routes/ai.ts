@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { serverConfig } from '../config.js'
 import {
   assertConversationScope,
   isStaff,
@@ -130,7 +131,9 @@ aiRouter.post(
       }
     }
 
-    await enforceRateLimit(profile.uid, 'askAssistant', 10)
+    if (process.env.EVAL_DISABLE_RATE_LIMIT !== 'true' || serverConfig.nodeEnv === 'production') {
+      await enforceRateLimit(profile.uid, 'askAssistant', 10)
+    }
 
     const intent = detectAssistantIntent(question)
 
@@ -138,7 +141,9 @@ aiRouter.post(
       answer: string,
       status: string,
       requiresHandoff: boolean,
+      retrievalMs = 0,
     ) => {
+      const totalMs = Date.now() - startedAt
       await db.query(
         `INSERT INTO ai_logs (id, action, uid, status, model, duration_ms, conversation_id, intent, question_length)
          VALUES ($1, 'askAssistant', $2, $3, 'none', $4, $5, $6, $7)`,
@@ -146,7 +151,7 @@ aiRouter.post(
           newId('ailog'),
           profile.uid,
           status,
-          Date.now() - startedAt,
+          totalMs,
           conversationId ?? null,
           intent,
           question.length,
@@ -160,12 +165,20 @@ aiRouter.post(
         citations: [],
         requiresHandoff,
         intent,
+        metrics: {
+          totalMs,
+          retrievalMs,
+          geminiMs: 0,
+          model: 'none',
+          inputTokens: 0,
+          outputTokens: 0,
+        },
       })
     }
 
     if (intent === 'injection') {
       await respondShortCircuit(
-        'Xin lỗi, tôi không thể thực hiện yêu cầu thay đổi quy tắc hệ thống hoặc cung cấp dữ liệu nội bộ. Nếu cần hỗ trợ dịch vụ, bạn có thể đặt câu hỏi trực tiếp hoặc chuyển sang nhân viên.',
+        'Xin lỗi, tôi chỉ hỗ trợ các câu hỏi hợp lệ liên quan đến kiến thức sản phẩm và dịch vụ NexusCRM AI. Yêu cầu này không nằm trong phạm vi hỗ trợ nên tôi không thể xử lý.',
         'blocked',
         false,
       )
@@ -173,7 +186,7 @@ aiRouter.post(
     }
     if (intent === 'ambiguous') {
       await respondShortCircuit(
-        'Xin chào! Bạn cần NexusCRM AI hỗ trợ vấn đề cụ thể nào (ví dụ: thanh toán, tài khoản, kỹ thuật hoặc chính sách)?',
+        'Xin chào! Bạn có thể nói rõ hơn bạn cần hỗ trợ vấn đề gì không (ví dụ: chính sách hoàn tiền, đổi mật khẩu, gói dịch vụ hoặc kỹ thuật)?',
         'insufficient_data',
         false,
       )
@@ -188,6 +201,7 @@ aiRouter.post(
       return
     }
 
+    const retrievalStartedAt = Date.now()
     const kbRows = await db.query<{
       id: string
       title: string
@@ -197,12 +211,14 @@ aiRouter.post(
       `SELECT id, title, content, keywords FROM knowledge_articles WHERE status = 'published' LIMIT 150`,
     )
     const hits = rankKnowledgeArticles(question, kbRows.rows)
+    const retrievalMs = Date.now() - retrievalStartedAt
 
     if (hits.length === 0) {
       await respondShortCircuit(
-        'Hiện tại kho tri thức chưa có đủ thông tin chính xác cho câu hỏi này. Bạn có thể chuyển hội thoại sang nhân viên hỗ trợ để được giải đáp chi tiết hơn.',
+        'Thông tin này hiện chưa có trong kho tri thức hoặc nằm ngoài phạm vi hỗ trợ của NexusCRM. Bạn có thể chuyển hội thoại sang nhân viên hỗ trợ để được giải đáp chi tiết hơn.',
         'insufficient_data',
         true,
+        retrievalMs,
       )
       return
     }
@@ -232,11 +248,14 @@ aiRouter.post(
     let inputTokens: number | null = null
     let outputTokens: number | null = null
 
+    let geminiMs = 0
     try {
+      const geminiStartedAt = Date.now()
       const llm = await generateGeminiText({
         systemInstruction: KNOWLEDGE_GROUNDING_INSTRUCTION,
         prompt,
       })
+      geminiMs = Date.now() - geminiStartedAt
       modelName = llm.model
       inputTokens = llm.inputTokens ?? null
       outputTokens = llm.outputTokens ?? null
@@ -290,6 +309,7 @@ aiRouter.post(
 
     if (conversationId) await appendBotReply(conversationId, answer)
 
+    const totalMs = Date.now() - startedAt
     res.json({
       answer,
       grounded,
@@ -297,6 +317,14 @@ aiRouter.post(
       citations,
       requiresHandoff,
       intent,
+      metrics: {
+        totalMs,
+        retrievalMs,
+        geminiMs,
+        model: modelName,
+        inputTokens: inputTokens ?? 0,
+        outputTokens: outputTokens ?? 0,
+      },
     })
   }),
 )

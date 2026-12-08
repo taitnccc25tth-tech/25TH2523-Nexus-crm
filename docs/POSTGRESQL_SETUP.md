@@ -40,7 +40,7 @@ Dự án chạy hoàn toàn độc lập trên kiến trúc **React 19 + Vite + 
 npm install
 npm --prefix server install
 
-# 2. Tạo toàn bộ 21 bảng & index PostgreSQL
+# 2. Tạo toàn bộ 24 bảng & index PostgreSQL (23 bảng nghiệp vụ + schema_migrations)
 npm run db:migrate
 
 # 3. Nạp dữ liệu & 4 tài khoản demo

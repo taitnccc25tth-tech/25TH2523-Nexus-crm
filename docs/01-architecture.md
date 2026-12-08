@@ -29,14 +29,14 @@ flowchart LR
 
   subgraph Backend["Backend Express + Socket.IO (Cổng 4000)"]
     AUTH["Auth & RBAC Middleware<br/>verifySessionToken + live DB lookup"]
-    ROUTES["9 Nhóm REST Routers (67 endpoints)<br/>Zod .strict() + Transactions"]
+    ROUTES["9 Nhóm REST Routers (68 endpoints)<br/>Zod .strict() + Transactions"]
     SIO_S["Socket.IO Server<br/>Rooms: user / customer / staff / managers"]
     SCHED["Voice Maintenance Scheduler (2s)"]
     AI_SVC["AI Guardrails + Retrieval + Gemini Client"]
   end
 
   subgraph Storage["Hạ tầng dữ liệu & dịch vụ ngoài"]
-    PG[("PostgreSQL (21 bảng)<br/>Local hoặc Supabase / Neon")]
+    PG[("PostgreSQL (24 bảng)<br/>Local hoặc Supabase / Neon")]
     DISK[("Local Disk Storage<br/>server/uploads/settings/voice/waiting-music")]
     GEMINI["Google Gemini API<br/>(GEMINI_API_KEY chỉ ở server/.env)"]
     PJS["PeerJS Signaling Server<br/>(Chỉ định tuyến tín hiệu WebRTC)"]
@@ -61,20 +61,20 @@ Nguyên tắc bảo mật bắt buộc:
 2. **Zero Direct Database Access từ trình duyệt:** Frontend chỉ giao tiếp qua REST API (`/api/*`) và WebSocket (`/socket.io`). Không có chuỗi kết nối database, không có câu lệnh SQL và không có API key AI nào tồn tại trong bundle frontend.
 3. **Kiểm soát phạm vi dữ liệu (Row-level Scope Enforcement):** Mọi thao tác đọc/ghi khách hàng, ticket, hội thoại đều đi qua `assertCustomerScope`, `assertTicketScope`, `assertConversationScope`. Ghi chú nội bộ (`is_internal = TRUE`) và nhật ký hệ thống bị lọc tuyệt đối khỏi phản hồi trả về cho `customer`.
 4. **Cô lập 3 tầng cho Voice Calling:** Tách riêng `voice_calls` (dữ liệu an toàn cho khách hàng, không chứa Staff UID), `voice_call_routing` (hàng đợi điều phối cho nhân viên) và `voice_call_handshakes` (dữ liệu xác thực phiên kết nối chỉ dùng nội bộ backend).
-5. **Lưu trữ nhạc chờ an toàn:** Chỉ Admin được tải lên/bật-tắt/xóa tệp âm thanh. Backend xác thực lại phần mở rộng, MIME type, kích thước tối đa 10 MB và **magic bytes** nhị phân; tệp được lưu tại đường dẫn gắn phiên bản không thể ghi đè (`settings/voice/waiting-music/{versionId}/{safeName}`) và chỉ được stream qua token JWT ngắn hạn kèm kiểm tra trạng thái cuộc gọi thực tế trong PostgreSQL.
+5. **Lưu trữ nhạc chờ an toàn:** Chỉ Admin được tải lên/bật-tắt/xóa tệp âm thanh. Backend xác thực lại phần mở rộng, MIME type, kích thước tối đa 10 MB, **magic bytes** nhị phân và **thời lượng âm thanh thực tế (`music-metadata`, tối đa 300 giây)** mà không tin dữ liệu thời lượng từ frontend; tệp được lưu tại đường dẫn gắn phiên bản (`settings/voice/waiting-music/{versionId}/{safeName}`) và chỉ được stream qua token JWT ngắn hạn kèm kiểm tra trạng thái cuộc gọi thực tế trong PostgreSQL.
 
 ## 3. Phân lớp Backend (`server/src/`)
 
 | Lớp | Vị trí | Trách nhiệm |
 |---|---|---|
 | Entrypoint & App | `index.ts`, `app.ts`, `config.ts`, `errors.ts` | Khởi tạo Express, CORS, JSON parser, `/api/health`, gắn 9 routers, xử lý lỗi chuẩn hóa `AppError` |
-| Database | `db/pool.ts`, `db/migrate.ts`, `db/seed.ts`, `migrations/001_initial_schema.sql` | Quản lý connection pool `pg.Pool` (hỗ trợ SSL cho cloud), `withTransaction`, migration 21 bảng và seed demo |
+| Database | `db/pool.ts`, `db/migrate.ts`, `db/seed.ts`, `migrations/001_initial_schema.sql` | Quản lý connection pool `pg.Pool` (hỗ trợ SSL cho cloud), `withTransaction`, migration 24 bảng và seed demo (kèm lịch sử Churn) |
 | Auth & RBAC | `auth/jwt.ts`, `auth/middleware.ts` | Hash `bcryptjs`, ký/kiểm JWT session & signed audio stream token, kiểm tra role và scope |
 | Realtime | `realtime/socket.ts` | Xác thực JWT khi kết nối Socket.IO, phân phòng `user:<uid>`, `customer:<cid>`, `staff`, `managers` |
-| REST Routers | `routes/{auth,customers,tickets,conversations,knowledge,ai,dashboard,voice,waitingMusic}.ts` | 67 API endpoints với Zod `.strict()` validation, transaction `FOR UPDATE` và audit log |
+| REST Routers | `routes/{auth,customers,tickets,conversations,knowledge,ai,dashboard,voice,waitingMusic}.ts` | 68 API endpoints với Zod `.strict()` validation, transaction `FOR UPDATE` và audit log |
 | Domain & Churn | `customers/{churnCalculation,customerDomain,customerValidation}.ts` | Chuẩn hóa dữ liệu khách hàng, vòng đời hợp đồng và tính toán tỷ lệ rời bỏ (Strict Cohort & Compounded Churn) |
 | AI & Guardrails | `ai/gemini.ts`, `ai/guardrails.ts`, `shared/rateLimit.ts` | Phân loại ý định, chặn Prompt Injection, quét nội dung KB nghi vấn, xếp hạng tri thức, gọi Gemini có retry, kiểm duyệt đầu ra và rate limit theo bảng `rate_limits` |
-| Voice Engine | `voice/voiceService.ts`, `voice/voiceScheduler.ts` | Điều phối định tuyến Direct (15s) → Broadcast → Queue, xác thực handshake 2 chiều, vòng lặp bảo trì 2 giây dọn timeout và lease hết hạn |
+| Voice & Audio Engine | `voice/voiceService.ts`, `voice/voiceScheduler.ts`, `voice/audioDuration.ts` | Điều phối định tuyến Direct (15s) → Broadcast → Queue, xác thực handshake 2 chiều, vòng lặp bảo trì 2 giây dọn timeout/lease, kiểm định thời lượng audio nhị phân bằng `music-metadata` |
 
 ## 4. Cấu hình AI & Guardrails
 
@@ -82,7 +82,7 @@ Từ `server/src/config.ts`, `server/src/ai/gemini.ts`, `server/src/ai/guardrail
 
 | Tham số | Giá trị |
 |---|---|
-| Model mặc định | `gemini-2.5-flash-lite` (tùy biến qua `GEMINI_MODEL`) |
+| Model mặc định | `gemini-3.5-flash-lite` (tùy biến qua `GEMINI_MODEL`) |
 | Temperature | `0.2` |
 | Max output tokens | `1.024` |
 | Retry khi gặp lỗi tạm thời | Tối đa 3 lần với backoff |

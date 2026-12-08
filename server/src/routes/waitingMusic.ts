@@ -11,6 +11,7 @@ import { serverConfig } from '../config.js'
 import { getDb } from '../db/pool.js'
 import { AppError, asyncHandler } from '../errors.js'
 import { objectIdSchema, toIso } from '../shared/ids.js'
+import { extractVerifiedAudioDurationSeconds } from '../voice/audioDuration.js'
 
 export const WAITING_MUSIC_LIMITS = {
   MAX_SIZE_BYTES: 10 * 1024 * 1024, // 10 MB
@@ -192,14 +193,12 @@ waitingMusicRouter.post(
       throw new AppError('invalid-argument', 'INVALID_AUDIO_FILE_CONTENT')
     }
 
-    const durationSeconds = Number(req.body?.durationSeconds ?? 0)
-    if (
-      !Number.isFinite(durationSeconds) ||
-      durationSeconds <= 0 ||
-      durationSeconds > WAITING_MUSIC_LIMITS.MAX_DURATION_SECONDS
-    ) {
-      throw new AppError('invalid-argument', 'WAITING_MUSIC_DURATION_INVALID')
-    }
+    // Ignore any client-supplied req.body.durationSeconds; always verify duration from binary frames/headers.
+    const durationSeconds = await extractVerifiedAudioDurationSeconds(
+      file.buffer,
+      declaredMime,
+      WAITING_MUSIC_LIMITS.MAX_DURATION_SECONDS,
+    )
 
     const enabledOverride =
       typeof req.body?.enabled === 'string'

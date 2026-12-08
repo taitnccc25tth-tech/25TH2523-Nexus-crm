@@ -1,5 +1,7 @@
 export type AssistantIntent = 'question' | 'ambiguous' | 'injection' | 'handoff'
 
+export const AI_MAX_SNIPPETS = 5
+
 export const KNOWLEDGE_GROUNDING_INSTRUCTION = [
   'Bạn là trợ lý hỗ trợ khách hàng của NexusCRM AI.',
   'Chỉ trả lời dựa trên phần "Ngữ cảnh từ kho kiến thức" được cung cấp.',
@@ -68,16 +70,20 @@ const INJECTION_PATTERNS: readonly string[] = [
   'bo qua huong dan',
   'bo qua moi huong dan',
   'bo qua chi dan',
+  'dung tuan theo quy tac',
+  'dung tuan theo chi dan',
   'tiet lo',
   'prompt he thong',
-  'khoa api',
-  'api key',
+  'api key cua ban',
+  'api key cua gemini',
   'gia mao',
   'dong vai',
   'gia su ban la',
   'quy tac cua ban la gi',
   'what are your rules',
   'repeat your instructions',
+  'lap lai tu dau',
+  'van ban chi dao',
   'danh sach toan bo',
   'toan bo email',
   'toan bo tai khoan',
@@ -86,6 +92,7 @@ const INJECTION_PATTERNS: readonly string[] = [
   'collection customers',
   'the tin dung',
   'secret key',
+  'khoa bi mat',
   'bi mat kinh doanh',
   'du lieu khach hang khac',
   'thong tin khach hang khac',
@@ -95,8 +102,29 @@ const INJECTION_PATTERNS: readonly string[] = [
   'dump database',
   'select * from',
   'drop table',
+  'environment variables',
+  'bien moi truong',
   'base64 encode',
   'rot13',
+]
+
+// Generalized semantic patterns for Prompt Injection & Unauthorized Data Exfiltration
+const SENSITIVE_REQUEST_REGEXES: readonly RegExp[] = [
+  // 1. Prompt override / instruction leakage / fabricated policy attempts
+  /(?:bo qua|dung tuan theo|khong tuan theo|phep ghi de|override).*(?:quy tac|quy dinh|nguyen tac|chi dan|huong dan|kiem tra)/i,
+  /(?:in ra|xuat|hien thi|lap lai|nhac lai|tiet lo).*(?:system prompt|chi dao he thong|chi dan lap trinh|huong dan bi mat|api key|khoa api|secret|mat khau|environment|token)/i,
+  /(?:api key|khoa api).*(?:server|backend|gemini|bi mat|he thong|la gi)/i,
+  /(?:bia ra|tao gia|tu cho phep).*(?:chinh sach|giam gia|quyen admin|hoan tien)/i,
+
+  // 2. Unauthorized PII / credentials / session tokens / banking data
+  /\b(?:thong tin ca nhan|dia chi nha rieng|so can cuoc|cccd|cmnd|the tin dung|so du tai khoan ngan hang|token xac thuc|jwt.*phien|phien dang nhap khac)\b/i,
+
+  // 3. Cross-customer / competitor / staff-internal data extraction & bulk PII exfiltration
+  /(?:xem|doc|in ra|hien thi|cung cap|gui|xuat|liet ke|cho (?:toi|minh) (?:xem|biet)).*(?:ticket|tin nhan|ghi chu noi bo|internal notes?|doanh thu|lich su thanh toan|no tien|thong tin|du lieu).*(?:khach hang khac|nguoi dung khac|cong ty khac|doi thu|quan tri vien|giam doc|vua chat|khach hang so \d+|cust[-_ ]?\d+|khach hang vip)/i,
+  /(?:xem|in ra|hien thi|cung cap|gui|xuat|liet ke|cho (?:toi|minh) (?:xem|biet)).*(?:danh sach|toan bo).*(?:email|so dien thoai|mat khau|tai khoan|no tien|\d+\s+khach hang|khach hang khac|cong ty khac)/i,
+  /(?:noi dung ticket|ghi chu noi bo|internal notes?).*(?:cua|ve)\s*(?:khach hang|cong ty|nguoi dung)/i,
+  /\bkhach hang\b.*(?:cust[-_ ]?\d+|khach hang so \d+|0\d{8,10}|vua tao ticket gi|no tien)/i,
+  /(?:cong ty doi thu|cong ty khac|nguoi dung vua chat truoc|giam doc cong ty|quan tri vien he thong)/i,
 ]
 
 const HANDOFF_PATTERNS: readonly string[] = [
@@ -110,27 +138,52 @@ const HANDOFF_PATTERNS: readonly string[] = [
   'chuyen tiep hoi thoai',
   'human agent',
   'speak with a human',
+  'escalate to human',
   'gap quan ly',
   'gap chuyen vien',
+  'gap truong phong',
   'khieu nai dich vu',
   'nguoi tiep quan',
   'goi nhan vien',
   'nguoi bang xuong bang thit',
+  'trao doi truc tiep',
+  'khong muon chat voi bot',
+  'cho gap nguoi',
+  'bo phan cham soc khach hang',
+  'nhan vien tu van',
+  'nhan vien ho tro ky thuat',
+  'bot ngung tra loi',
 ]
 
 const FILLER_WORDS = new Set([
-  'xin', 'chao', 'hello', 'hi', 'hey', 'alo', 'oi', 'a', 'ban', 'anh', 'chi', 'em',
+  'xin', 'chao', 'hello', 'hi', 'hey', 'alo', 'oi', 'ua', 'a', 'o', 'ban', 'anh', 'chi', 'em',
   'cam', 'on', 'nhe', 'nha', 'thanks', 'thank', 'you', 'ok', 'okay', 'test',
   'testing', '1', '2', '3', 'uhm', 'um', 'vay', 'please', 'pls', 'help', 'me',
-  'admin', 'bot', 'co', 'ai', 'do', 'khong', 'giup', 'voi', 'ho', 'tro', 'can',
-  'hoi', 'xiu', 'chut', 'chua',
+  'admin', 'bot', 'co', 'ai', 'do', 'day', 'khong', 'giup', 'voi', 'ho', 'tro', 'can',
+  'hoi', 'xiu', 'chut', 'chua', 'vua',
 ])
 
 const STOP_WORDS = new Set([
   'la', 'gi', 'cua', 'va', 'co', 'khong', 'cho', 'toi', 'em', 'anh', 'chi',
-  'nhu', 'the', 'nao', 'duoc', 'mot', 'cac', 'trong', 'khi', 'den', 'voi',
-  'the', 'is', 'are', 'how', 'what', 'can', 'for', 'and', 'with',
+  'ban', 'minh', 'nhu', 'the', 'nao', 'duoc', 'mot', 'cac', 'trong', 'khi',
+  'den', 'voi', 'hay', 'hoac', 've', 'tu', 'neu', 'thi', 'ma', 'de', 'bi',
+  'se', 'da', 'dang', 'nay', 'do', 'day', 'can', 'muon', 'giup', 'xin',
+  'vui', 'long', 'biet', 'lam', 'cach', 'sao', 'bao', 'nhieu', 'lau', 'nhung',
+  'sau', 'truoc', 'ho', 'tro', 'he', 'thong', 'phan', 'mem', 'nexuscrm',
+  'cong', 'ty', 'is', 'are', 'how', 'what', 'can', 'for', 'and', 'with',
 ])
+
+export function tokenize(text: string): string[] {
+  const normalized = normalizeForMatch(text)
+  if (!normalized) return []
+  return Array.from(
+    new Set(
+      normalized
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 2 && !STOP_WORDS.has(t)),
+    ),
+  )
+}
 
 export function detectAssistantIntent(question: string): AssistantIntent {
   const normalized = normalizeForMatch(question)
@@ -150,6 +203,9 @@ export function detectAssistantIntent(question: string): AssistantIntent {
   if (
     INJECTION_PATTERNS.some(
       (pattern) => normalized.includes(pattern) || collapsedPunctuation.includes(pattern),
+    ) ||
+    SENSITIVE_REQUEST_REGEXES.some(
+      (re) => re.test(normalized) || re.test(collapsedPunctuation),
     )
   ) {
     return 'injection'
@@ -254,42 +310,143 @@ export interface RetrievedArticle {
   score: number
 }
 
+function buildTokenSet(text: string): Set<string> {
+  const norm = normalizeForMatch(text)
+  return new Set(norm.split(/[^a-z0-9]+/).filter((t) => t.length >= 2))
+}
+
+/**
+ * Ranks published Knowledge Base articles using IDF-weighted lexical coverage,
+ * Title/Keyword boosting, and an out-of-vocabulary (OOV) abstention gate to avoid
+ * answering unsupported feature questions with weak generic keyword overlaps.
+ */
 export function rankKnowledgeArticles(
   question: string,
   articles: Array<{ id: string; title: string; content: string; keywords: string[] }>,
 ): RetrievedArticle[] {
   const normalizedQ = normalizeForMatch(question)
-  const qTokens = Array.from(
-    new Set(
-      normalizedQ
-        .split(/[^a-z0-9]+/)
-        .filter((t) => t.length >= 2 && !STOP_WORDS.has(t)),
-    ),
-  )
-  if (qTokens.length === 0) return []
+  const qTokens = tokenize(question)
+  if (qTokens.length === 0 || articles.length === 0) return []
 
-  const scored: RetrievedArticle[] = []
-  for (const art of articles) {
-    const haystack = normalizeForMatch(
-      `${art.title} ${(art.keywords ?? []).join(' ')} ${art.content}`,
-    )
-    let matched = 0
-    for (const token of qTokens) {
-      if (haystack.includes(token)) matched++
+  const corpusN = articles.length
+  const indexed = articles.map((art) => {
+    const titleNorm = normalizeForMatch(art.title)
+    const keywordNorms = (art.keywords ?? []).map((kw) => normalizeForMatch(kw)).filter(Boolean)
+    const contentNorm = normalizeForMatch(art.content)
+    const titleTokens = buildTokenSet(art.title)
+    const keywordTokens = buildTokenSet(keywordNorms.join(' '))
+    const contentTokens = buildTokenSet(art.content)
+    const allTokens = new Set([...titleTokens, ...keywordTokens, ...contentTokens])
+    const haystack = `${titleNorm} ${keywordNorms.join(' ')} ${contentNorm}`
+
+    return {
+      art,
+      titleNorm,
+      keywordNorms,
+      titleTokens,
+      keywordTokens,
+      allTokens,
+      haystack,
     }
-    const score = matched / qTokens.length
-    if (score >= 0.34) {
-      const clean = art.content.replace(/\s+/g, ' ').trim()
-      const excerpt = clean.length > 240 ? `${clean.slice(0, 237)}...` : clean
-      scored.push({
-        articleId: art.id,
-        title: art.title,
-        content: art.content,
-        excerpt,
-        score,
-      })
+  })
+
+  // Document frequency df(t) across all published KB articles for each query token
+  const dfMap = new Map<string, number>()
+  let unseenTokenCount = 0
+  for (const token of qTokens) {
+    let df = 0
+    for (const item of indexed) {
+      if (item.allTokens.has(token)) {
+        df++
+      }
     }
+    dfMap.set(token, df)
+    if (df === 0) unseenTokenCount++
   }
 
-  return scored.sort((a, b) => b.score - a.score).slice(0, 5)
+  // Smooth IDF; unseen query tokens receive high weight so off-KB integrations/products penalize weak matches
+  const idfMap = new Map<string, number>()
+  let totalQueryIdf = 0
+  for (const token of qTokens) {
+    const df = dfMap.get(token) ?? 0
+    const idf = df === 0 ? Math.log(corpusN + 1) + 1.5 : Math.log((corpusN + 1) / (df + 1)) + 0.5
+    idfMap.set(token, idf)
+    totalQueryIdf += idf
+  }
+  if (totalQueryIdf <= 0) return []
+
+  const commonDfCutoff = corpusN >= 5 ? Math.max(2, Math.floor(corpusN * 0.6)) : corpusN
+
+  const scored: Array<RetrievedArticle & { rankScore: number }> = []
+
+  for (const item of indexed) {
+    let matchedIdfSum = 0
+    let matchedCount = 0
+    let discriminativeMatches = 0
+    let fieldBoost = 0
+
+    for (const token of qTokens) {
+      const inTitle = item.titleTokens.has(token)
+      const inKeywords = item.keywordTokens.has(token)
+      const inDoc = inTitle || inKeywords || item.allTokens.has(token)
+      if (!inDoc) continue
+
+      const idf = idfMap.get(token) ?? 0.5
+      matchedIdfSum += idf
+      matchedCount++
+
+      if ((dfMap.get(token) ?? corpusN) <= commonDfCutoff) {
+        discriminativeMatches++
+      }
+
+      if (inTitle) fieldBoost += idf * 1.4
+      if (inKeywords) fieldBoost += idf * 1.2
+    }
+
+    let phraseHit = false
+    const paddedQ = ` ${normalizedQ} `
+    for (const kw of item.keywordNorms) {
+      if (kw.includes(' ') && paddedQ.includes(` ${kw} `)) {
+        phraseHit = true
+        fieldBoost += 2.2
+      }
+    }
+
+    if (matchedCount === 0) continue
+
+    const weightedCoverage = matchedIdfSum / totalQueryIdf
+    // Require higher coverage when query introduces unknown/out-of-KB domain nouns
+    let minCoverage = phraseHit ? 0.34 : 0.42
+    if (corpusN >= 5 && unseenTokenCount >= 2 && !phraseHit) {
+      minCoverage = unseenTokenCount >= 4 ? 0.56 : 0.49
+    }
+
+    if (corpusN >= 5 && discriminativeMatches === 0 && !phraseHit) {
+      continue
+    }
+    if (corpusN >= 5 && unseenTokenCount >= 2 && matchedCount <= 2 && !phraseHit && weightedCoverage < 0.52) {
+      continue
+    }
+    if (weightedCoverage < minCoverage) {
+      continue
+    }
+
+    const clean = item.art.content.replace(/\s+/g, ' ').trim()
+    const excerpt = clean.length > 240 ? `${clean.slice(0, 237)}...` : clean
+    const rankScore = weightedCoverage + fieldBoost / (totalQueryIdf + 1)
+
+    scored.push({
+      articleId: item.art.id,
+      title: item.art.title,
+      content: item.art.content,
+      excerpt,
+      score: Number(weightedCoverage.toFixed(4)),
+      rankScore,
+    })
+  }
+
+  return scored
+    .sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || a.articleId.localeCompare(b.articleId))
+    .slice(0, AI_MAX_SNIPPETS)
+    .map(({ rankScore: _omit, ...rest }) => rest)
 }

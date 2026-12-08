@@ -24,7 +24,7 @@ Copy-Item server\.env.example server\.env
 | `CORS_ORIGINS` | **Có** | Danh sách domain frontend được phép gọi API (phân cách bằng dấu phẩy) |
 | `UPLOAD_DIR` | Không (mặc định `./uploads`) | Thư mục lưu tệp âm thanh nhạc chờ phía backend |
 | `GEMINI_API_KEY` | Tùy chọn | API key từ Google AI Studio (chỉ nằm ở backend, không đặt vào `VITE_*`) |
-| `GEMINI_MODEL` | Không (mặc định `gemini-2.5-flash-lite`) | Model Gemini sử dụng |
+| `GEMINI_MODEL` | Không (mặc định `gemini-3.5-flash-lite`) | Model Gemini sử dụng |
 | `FRONTEND_URL` | **Có** | URL frontend công khai dùng để sinh liên kết đặt lại mật khẩu |
 
 > Xem hướng dẫn tạo DB PostgreSQL local và cloud chi tiết tại [POSTGRESQL_SETUP.md](POSTGRESQL_SETUP.md).
@@ -32,7 +32,7 @@ Copy-Item server\.env.example server\.env
 ## 2. Migration, Seed dữ liệu mẫu và Khởi chạy
 
 ```powershell
-# Tạo 21 bảng và toàn bộ index trên PostgreSQL
+# Tạo 24 bảng (23 bảng nghiệp vụ + schema_migrations) và toàn bộ index trên PostgreSQL
 npm run db:migrate
 
 # Nạp 4 tài khoản demo (Admin, Manager, Agent, Customer), dữ liệu CRM và Knowledge Base mẫu
@@ -64,7 +64,7 @@ Kiểm tra nhanh trạng thái backend tại `http://127.0.0.1:4000/api/health` 
 2. Cập nhật `JWT_SECRET` trong `server/.env` / host environment và khởi động lại backend.
 3. Mọi phiên đăng nhập JWT cũ và audio stream token cũ sẽ tự động hết hiệu lực ngay lập tức; người dùng đăng nhập lại bình thường.
 
-> Tuyệt đối không đặt `DATABASE_URL`, `JWT_SECRET` hay `GEMINI_API_KEY` trong `VITE_*`, `README.md`, mã nguồn hoặc Git commit.
+> Lưu ý bảo mật: không đặt `DATABASE_URL`, `JWT_SECRET` hay `GEMINI_API_KEY` trong `VITE_*`, `README.md`, mã nguồn hoặc Git commit. Hãy thay mới (rotate) bất kỳ khóa nào từng xuất hiện trong trao đổi trước khi triển khai công khai.
 
 ## 4. Chạy toàn bộ bộ kiểm thử tự động
 
@@ -75,6 +75,8 @@ npm run build
 npm run server:build
 npm run test:server
 npm run test:frontend
+npm run eval:retrieval
+npm run eval:e2e
 npm run test:e2e:browser
 ```
 

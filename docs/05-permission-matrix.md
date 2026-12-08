@@ -9,9 +9,9 @@ Mọi kiểm tra phân quyền được thực thi trên backend tại `server/s
 | `admin` | Có | Có | Toàn quyền hệ thống, khởi tạo user (không tạo thêm `admin` qua API), quản trị Nhạc chờ cuộc gọi |
 | `manager` | Có | Có | Quản lý toàn bộ khách hàng, ticket, hội thoại, Knowledge Base và xem báo cáo |
 | `agent` | Có | Không | Chỉ thao tác khách hàng được gán, ticket được gán/chưa gán, hội thoại được gán/chờ tiếp nhận và cuộc gọi trong phạm vi |
-| `customer` | Không | Không | Bắt buộc có `customer_id`; chỉ truy cập hồ sơ, ticket, hội thoại và cuộc gọi của chính mình; bị lọc tuyệt đối ghi chú nội bộ |
+| `customer` | Không | Không | Bắt buộc có `customer_id`; chỉ truy cập hồ sơ, ticket, hội thoại và cuộc gọi của chính mình; ghi chú nội bộ được lọc ở tầng truy vấn SQL |
 
-## 2. Ma trận phân quyền toàn bộ 67 REST API Endpoints
+## 2. Ma trận phân quyền toàn bộ 68 REST API Endpoints
 
 Ký hiệu: ✅ được phép · ❌ bị chặn (`403`) · ⚠️ được phép theo phạm vi sở hữu/phân công (`assert*Scope`) · 🌐 công khai/xác thực bằng token riêng.
 
@@ -80,6 +80,7 @@ Ký hiệu: ✅ được phép · ❌ bị chặn (`403`) · ⚠️ được ph�
 | `POST /api/ai/feedback` | ✅ | ✅ | ✅ | ⚠️ | Customer chỉ đánh giá tin nhắn `sender_type = 'bot'` trong hội thoại của mình |
 | `GET /api/dashboard/summary` | ✅ | ✅ | ⚠️ | ❌ | Staff; Agent chỉ nhận số liệu trong phạm vi |
 | `GET /api/reports/summary` | ✅ | ✅ | ❌ | ❌ | Chỉ Manager/Admin |
+| `GET /api/reports/churn` | ✅ | ✅ | ❌ | ❌ | Chỉ Manager/Admin; tính Strict Cohort, Compounded & Trial Drop-off |
 
 ### 2.6. Tổng đài Voice WebRTC (`server/src/routes/voice.ts`)
 
@@ -96,7 +97,7 @@ Ký hiệu: ✅ được phép · ❌ bị chặn (`403`) · ⚠️ được ph�
 | Endpoint | Admin | Manager | Agent | Customer | Kiểm tra chính |
 |---|:---:|:---:|:---:|:---:|---|
 | `GET /api/waiting-music/admin` | ✅ | ❌ | ❌ | ❌ | Chỉ Admin; trả metadata đầy đủ + signed `previewUrl` |
-| `POST /api/waiting-music/admin/upload` | ✅ | ❌ | ❌ | ❌ | Chỉ Admin; kiểm tra MIME, ext, dung lượng ≤ 10 MB, thời lượng ≤ 5 phút và magic bytes |
+| `POST /api/waiting-music/admin/upload` | ✅ | ❌ | ❌ | ❌ | Chỉ Admin; kiểm tra MIME, ext, dung lượng ≤ 10 MB, magic bytes và thời lượng nhị phân ≤ 5 phút (`music-metadata`) |
 | `PATCH /api/waiting-music/admin/enabled` | ✅ | ❌ | ❌ | ❌ | Chỉ Admin; từ chối bật khi chưa có file nhạc hợp lệ |
 | `DELETE /api/waiting-music/admin` | ✅ | ❌ | ❌ | ❌ | Chỉ Admin; tắt nhạc chờ, xóa metadata trước rồi mới xóa file trên ổ đĩa |
 | `GET /api/waiting-music/active` | ❌ | ❌ | ❌ | ⚠️ | Chỉ Customer đang sở hữu cuộc gọi chờ (`requested/ringing/accepted/connecting`); không lộ `updatedBy` Admin UID |
