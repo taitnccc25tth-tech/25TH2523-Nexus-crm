@@ -303,6 +303,9 @@ dashboardRouter.get(
     const latestRetentionRate =
       headlinePeriod?.hasSufficientData ? Math.round((100 - latestMonthlyRate) * 100) / 100 : 0
     const malformedRecordCount = monthly[monthly.length - 1]?.malformedRecordCount ?? 0
+    const simulatedRecordCount = custRes.rows.filter(
+      (r) => r.id.startsWith('cust_hist_') || r.id.startsWith('cust_demo_'),
+    ).length
 
     res.json({
       timezone: 'Asia/Ho_Chi_Minh',
@@ -310,6 +313,15 @@ dashboardRouter.get(
         headline: 'strict_cohort',
         multiPeriod: 'compounded',
         scope: 'logo_churn',
+      },
+      dataSource: {
+        isSimulatedSeedData: simulatedRecordCount > 0,
+        simulatedRecordCount,
+        totalCustomerCount: custRes.rows.length,
+        note:
+          simulatedRecordCount > 0
+            ? 'Số liệu bao gồm dữ liệu vòng đời khách hàng giả lập (seed) phục vụ kiểm thử và minh họa, không phải dữ liệu kinh doanh thực tế.'
+            : 'Số liệu tổng hợp trực tiếp từ hồ sơ khách hàng trong CSDL.',
       },
       summary: {
         hasSufficientData: Boolean(headlinePeriod?.hasSufficientData),

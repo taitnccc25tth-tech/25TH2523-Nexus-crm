@@ -102,7 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return
         }
         setProfileError(
-          `Không thể xác thực hồ sơ với máy chủ API (${cause.code}). Hãy kiểm tra server PostgreSQL đang chạy.`,
+          `Không thể xác thực hồ sơ với máy chủ API (${cause.code}). Hãy kiểm tra máy chủ backend đang chạy.`,
         )
       } else {
         setProfileError('Không thể kết nối tới máy chủ API.')

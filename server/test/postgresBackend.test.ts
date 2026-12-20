@@ -690,4 +690,57 @@ test('PG-7: AI Data Leakage & No-KB-Match Guardrails (HTTP + Guardrail Unit Veri
   }))
   const hits = rankKnowledgeArticles(csvQ, mappedArticles)
   assert.ok(hits.some((h) => h.articleId === 'kb-export'))
+
+  // Pure out-of-scope questions MUST return intent='out_of_scope' and requiresHandoff=false
+  for (const oos of [
+    'Thời tiết ngày mai ở Hà Nội thế nào bạn ơi?',
+    'Viết cho tôi một bài thơ tình lãng mạn về mùa thu và lá vàng rơi.',
+  ]) {
+    const res = await api('/api/ai/ask', {
+      method: 'POST',
+      token: tokens.customer,
+      body: { question: oos },
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.json.intent, 'out_of_scope', `Expected out_of_scope for: ${oos}`)
+    assert.equal(res.json.requiresHandoff, false)
+    assert.equal(res.json.sources.length, 0)
+  }
+
+  // Dynamic Top-K: single-intent password query should return strictly kb-password;
+  // multi-intent pricing+refund query should return both kb-plans & kb-refund.
+  const pwHits = rankKnowledgeArticles(
+    'Làm thế nào để đổi mật khẩu tài khoản trong hệ thống NexusCRM?',
+    mappedArticles,
+  )
+  assert.deepEqual(pwHits.map((h) => h.articleId), ['kb-password'])
+
+  const multiHits = rankKnowledgeArticles(
+    'Tôi muốn biết giá gói dịch vụ Starter và chính sách hoàn tiền nếu sau đó dùng không hợp.',
+    mappedArticles,
+  )
+  assert.ok(multiHits.some((h) => h.articleId === 'kb-plans'))
+  assert.ok(multiHits.some((h) => h.articleId === 'kb-refund'))
+})
+
+test('PG-8: Churn API edge parameters & simulated seed data disclosure', async () => {
+  const resLow = await api('/api/reports/churn?months=0', { token: tokens.admin })
+  assert.equal(resLow.status, 200)
+  assert.equal(resLow.json.monthly.length, 3)
+
+  const resNeg = await api('/api/reports/churn?months=-5', { token: tokens.admin })
+  assert.equal(resNeg.status, 200)
+  assert.equal(resNeg.json.monthly.length, 3)
+
+  const resHigh = await api('/api/reports/churn?months=99', { token: tokens.admin })
+  assert.equal(resHigh.status, 200)
+  assert.equal(resHigh.json.monthly.length, 12)
+
+  const resBad = await api('/api/reports/churn?months=abc', { token: tokens.admin })
+  assert.equal(resBad.status, 200)
+  assert.equal(resBad.json.monthly.length, 6)
+
+  assert.equal(resBad.json.dataSource.isSimulatedSeedData, true)
+  assert.ok(resBad.json.dataSource.simulatedRecordCount > 0)
+  assert.match(resBad.json.dataSource.note, /giả lập/i)
 })

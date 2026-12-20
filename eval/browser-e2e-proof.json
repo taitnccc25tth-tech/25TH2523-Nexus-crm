@@ -1,0 +1,52 @@
+{
+  "suite": "PG-E2E-1",
+  "browserContexts": [
+    "admin",
+    "agent",
+    "customer"
+  ],
+  "status": "PASS",
+  "startedAt": "2026-12-20T07:25:51.587Z",
+  "finishedAt": "2026-12-20T07:26:15.503Z",
+  "totalDurationMs": 23915,
+  "pageErrorsCount": 0,
+  "churnKpiSample": "Churn Rate10.00%Giữ chân 90.00% · Kỳ 2026-11",
+  "steps": [
+    {
+      "step": "admin_login_and_status_badge",
+      "status": "pass",
+      "at": "2026-12-20T07:25:59.081Z",
+      "elapsedMs": 7493
+    },
+    {
+      "step": "admin_churn_dashboard_and_simulated_disclosure",
+      "status": "pass",
+      "at": "2026-12-20T07:26:00.079Z",
+      "elapsedMs": 8491
+    },
+    {
+      "step": "admin_waiting_music_upload_reload_preview",
+      "status": "pass",
+      "at": "2026-12-20T07:26:02.564Z",
+      "elapsedMs": 10976
+    },
+    {
+      "step": "agent_customer_login_and_realtime_inbox",
+      "status": "pass",
+      "at": "2026-12-20T07:26:06.937Z",
+      "elapsedMs": 15349
+    },
+    {
+      "step": "call_rejection_inbound_and_outbound",
+      "status": "pass",
+      "at": "2026-12-20T07:26:10.955Z",
+      "elapsedMs": 19367
+    },
+    {
+      "step": "live_webrtc_call_and_waiting_music_autostop",
+      "status": "pass",
+      "at": "2026-12-20T07:26:15.502Z",
+      "elapsedMs": 23914
+    }
+  ]
+}

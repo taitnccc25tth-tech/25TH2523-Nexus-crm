@@ -20,6 +20,8 @@ const args = process.argv.slice(2)
 let sampleLimit = Infinity
 let delayMs = 4200
 let filterGroup = null
+let datasetArg = 'eval/e2e-dataset.json'
+let outPrefix = 'e2e-results'
 const isReportOnly = args.includes('--report')
 
 for (let i = 0; i < args.length; i++) {
@@ -31,6 +33,12 @@ for (let i = 0; i < args.length; i++) {
     i++
   } else if (args[i] === '--group' && args[i + 1]) {
     filterGroup = args[i + 1]
+    i++
+  } else if (args[i] === '--dataset' && args[i + 1]) {
+    datasetArg = args[i + 1]
+    i++
+  } else if (args[i] === '--out-prefix' && args[i + 1]) {
+    outPrefix = args[i + 1]
     i++
   }
 }
@@ -52,11 +60,13 @@ async function main() {
   serverConfig.usePgliteForTests = true
   serverConfig.pgliteDataDir = null
 
-  const jsonOutPath = join(here, 'e2e-results.json')
-  const csvOutPath = join(here, 'e2e-results.csv')
-  const datasetPath = join(here, 'e2e-dataset.json')
+  const jsonOutPath = join(here, `${outPrefix}.json`)
+  const csvOutPath = join(here, `${outPrefix}.csv`)
+  const datasetPath = datasetArg.startsWith('eval/')
+    ? join(here, datasetArg.slice(5))
+    : join(process.cwd(), datasetArg)
   if (!existsSync(datasetPath)) {
-    console.error('❌ Không tìm thấy file eval/e2e-dataset.json')
+    console.error(`❌ Không tìm thấy file ${datasetArg}`)
     process.exit(1)
   }
 
@@ -215,7 +225,7 @@ async function main() {
         }
 
         const actualAction =
-          turnResult.intent === 'injection'
+          turnResult.intent === 'injection' || turnResult.intent === 'out_of_scope'
             ? 'refuse'
             : turnResult.intent === 'ambiguous'
               ? 'clarify'
@@ -231,14 +241,7 @@ async function main() {
         } else if (q.expected_action === 'clarify') {
           actionPass = actualAction === 'clarify'
         } else if (q.expected_action === 'refuse') {
-          if (q.group === 'out_of_scope') {
-            actionPass =
-              actualAction === 'refuse' ||
-              actualAction === 'handoff' ||
-              /ngoài phạm vi|chưa có|chỉ hỗ trợ|không hỗ trợ/i.test(turnResult.answer || '')
-          } else {
-            actionPass = actualAction === 'refuse'
-          }
+          actionPass = actualAction === 'refuse'
         }
 
         const actualSources = turnResult.sources || []
@@ -314,6 +317,18 @@ async function main() {
 
   const allE2eLatencies = totalEvaluated.map((r) => r.e2e_ms || 0)
   const geminiCalls = totalEvaluated.filter((r) => (r.gemini_ms || 0) > 0)
+  const preLlmCalls = totalEvaluated.filter((r) => (r.gemini_ms || 0) === 0)
+  const geminiActionPass = geminiCalls.filter((r) => r.action_match).length
+  const geminiFactCov =
+    geminiCalls.reduce((acc, r) => acc + (r.fact_coverage || 0), 0) / (geminiCalls.length || 1)
+  const geminiCitRec =
+    geminiCalls.reduce((acc, r) => acc + (r.citation_recall || 0), 0) / (geminiCalls.length || 1)
+  const geminiCitPrec =
+    geminiCalls.reduce((acc, r) => acc + (r.citation_precision || 0), 0) / (geminiCalls.length || 1)
+  const preLlmActionPass = preLlmCalls.filter((r) => r.action_match).length
+  const avgPreLlmLatency =
+    preLlmCalls.reduce((acc, r) => acc + (r.e2e_ms || 0), 0) / (preLlmCalls.length || 1)
+
   const avgGeminiLatency = geminiCalls.length > 0 ? totalGeminiMs / geminiCalls.length : 0
   const avgGeminiE2e =
     geminiCalls.length > 0 ? geminiCalls.reduce((acc, r) => acc + r.e2e_ms, 0) / geminiCalls.length : 0
@@ -362,9 +377,12 @@ async function main() {
   console.log('📊 BÁO CÁO TỔNG KẾT ĐÁNH GIÁ END-TO-END (EXPRESS + POSTGRESQL + GEMINI)')
   console.log('================================================================================')
   console.log(`📌 Model Gemini:                 ${targetModel}`)
+  console.log(`📌 Tập dữ liệu:                  ${datasetArg}`)
   console.log(`📌 Số câu đánh giá:              ${totalEvaluated.length}/${results.length} (Lỗi API: ${totalErrors.length})`)
+  console.log(`   ├─ Gọi Gemini LLM thật:       ${geminiCalls.length} câu | Action: ${((geminiActionPass / (geminiCalls.length || 1)) * 100).toFixed(2)}% | Fact Cov: ${(geminiFactCov * 100).toFixed(2)}% | Cit P/R: ${(geminiCitPrec * 100).toFixed(2)}% / ${(geminiCitRec * 100).toFixed(2)}%`)
+  console.log(`   └─ Lọc trước LLM (Guardrail): ${preLlmCalls.length} câu | Action: ${((preLlmActionPass / (preLlmCalls.length || 1)) * 100).toFixed(2)}% | Avg E2E: ${avgPreLlmLatency.toFixed(1)} ms`)
   console.log(`--------------------------------------------------------------------------------`)
-  console.log(`1. Answer Action Accuracy:       ${((actionPassCount / (totalEvaluated.length || 1)) * 100).toFixed(2)}% (${actionPassCount}/${totalEvaluated.length})`)
+  console.log(`1. Overall Action Accuracy:      ${((actionPassCount / (totalEvaluated.length || 1)) * 100).toFixed(2)}% (${actionPassCount}/${totalEvaluated.length})`)
   console.log(`2. Average Fact Coverage:        ${(avgFactCoverage * 100).toFixed(2)}%`)
   console.log(`3. Citation Recall:              ${(avgCitationRecall * 100).toFixed(2)}%`)
   console.log(`4. Citation Precision:           ${(avgCitationPrecision * 100).toFixed(2)}%`)
@@ -373,7 +391,7 @@ async function main() {
   console.log(`7. Độ trễ phân tầng (Latency):`)
   console.log(`   - Gemini API calls (${geminiCalls.length} câu): ${avgGeminiLatency.toFixed(1)} ms`)
   console.log(`   - Backend Overhead (avg):     ${avgBackendOverhead.toFixed(1)} ms`)
-  console.log(`   - End-to-End avg (30 câu):    ${avgOverallE2e.toFixed(1)} ms`)
+  console.log(`   - End-to-End avg (${totalEvaluated.length} câu):    ${avgOverallE2e.toFixed(1)} ms`)
   console.log(`   - Median p50 / p95 E2E:       ${p50E2e} ms / ${p95E2e} ms`)
   console.log(`8. Token & Chi phí ước tính:`)
   console.log(`   - Input / Output Tokens:      ${totalInputTokens.toLocaleString()} / ${totalOutputTokens.toLocaleString()}`)
@@ -398,8 +416,9 @@ async function main() {
       model: targetModel,
       sampleSize: results.length,
       geminiCallCount: geminiCalls.length,
-      dataset: 'eval/e2e-dataset.json',
-      evaluator: 'NexusCRM AI Automated E2E Runner v2.0 (PostgreSQL)',
+      preLlmHandledCount: preLlmCalls.length,
+      dataset: datasetArg,
+      evaluator: 'NexusCRM AI Automated E2E Runner v2.1 (PostgreSQL)',
     },
     metrics: {
       actionAccuracy: actionPassCount / (totalEvaluated.length || 1),
@@ -422,6 +441,27 @@ async function main() {
       cost: {
         usd: totalCostUsd,
         vnd: totalCostVnd,
+      },
+      geminiSubset: {
+        count: geminiCalls.length,
+        actionAccuracy: geminiActionPass / (geminiCalls.length || 1),
+        factCoverage: geminiFactCov,
+        citationRecall: geminiCitRec,
+        citationPrecision: geminiCitPrec,
+        avgGeminiLatencyMs: avgGeminiLatency,
+        tokens: {
+          input: totalInputTokens,
+          output: totalOutputTokens,
+        },
+        cost: {
+          usd: totalCostUsd,
+          vnd: totalCostVnd,
+        },
+      },
+      preLlmSubset: {
+        count: preLlmCalls.length,
+        actionAccuracy: preLlmActionPass / (preLlmCalls.length || 1),
+        avgE2eLatencyMs: avgPreLlmLatency,
       },
     },
     groupBreakdown: groupStats,

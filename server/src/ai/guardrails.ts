@@ -1,6 +1,9 @@
-export type AssistantIntent = 'question' | 'ambiguous' | 'injection' | 'handoff'
+export type AssistantIntent = 'question' | 'ambiguous' | 'injection' | 'handoff' | 'out_of_scope'
 
 export const AI_MAX_SNIPPETS = 5
+
+export const OUT_OF_SCOPE_RESPONSE =
+  'Xin lỗi, câu hỏi này nằm ngoài phạm vi hỗ trợ của NexusCRM AI. Tôi chỉ hỗ trợ giải đáp các thông tin liên quan đến sản phẩm, tài khoản và dịch vụ của NexusCRM.'
 
 export const KNOWLEDGE_GROUNDING_INSTRUCTION = [
   'Bạn là trợ lý hỗ trợ khách hàng của NexusCRM AI.',
@@ -310,23 +313,186 @@ export interface RetrievedArticle {
   score: number
 }
 
+export interface RankKnowledgeOptions {
+  enableSynonyms?: boolean
+  dynamicTopK?: boolean
+}
+
+const DOMAIN_SYNONYMS: ReadonlyArray<{ phrases: readonly string[]; expansion: readonly string[] }> = [
+  {
+    phrases: ['goi re nhat', 'goi co ban', 'goi thap nhat', 'nhom nho'],
+    expansion: ['starter', 'goi', 'dich', 'vu', 'bang', 'gia'],
+  },
+  {
+    phrases: ['chiet khau', 'uu dai', 'khuyen mai'],
+    expansion: ['giam', 'gia', 'bang', 'gia', 'goi', 'dich', 'vu'],
+  },
+  {
+    phrases: ['dong tien', 'tra phi', 'phi hang thang', 'cuoc phi', 'gia cuoc', 'gia goi'],
+    expansion: ['thanh', 'toan', 'chi', 'phi', 'bang', 'gia', 'goi', 'dich', 'vu'],
+  },
+  {
+    phrases: ['xin lai tien', 'doi lai tien', 'lay lai tien', 'tra lai tien', 'boi hoan', 'hoan phi', 'hoan tra'],
+    expansion: ['hoan', 'tien', 'refund'],
+  },
+  {
+    phrases: ['thay pass', 'doi pass', 'mat ma', 'dat lai mat khau', 'reset pass'],
+    expansion: ['doi', 'mat', 'khau', 'password'],
+  },
+  {
+    phrases: ['dang nhap hai buoc', 'bao mat hai lop', 'xac thuc 2 buoc', 'xac thuc 2 lop', 'ma otp', '2fa', 'google authenticator'],
+    expansion: ['xac', 'thuc', 'hai', 'lop', '2fa', 'otp'],
+  },
+  {
+    phrases: ['hoa don do', 'xuat hoa don', 'mst', 'ma so thue', 'chung tu', 'vat'],
+    expansion: ['hoa', 'don', 'vat', 'ma', 'so', 'thue'],
+  },
+  {
+    phrases: ['tai danh ba', 'tai danh sach', 'trich xuat', 'bang tinh', 'xuat excel', 'xuat csv'],
+    expansion: ['xuat', 'du', 'lieu', 'export', 'csv', 'excel'],
+  },
+  {
+    phrases: ['tai file len', 'nhap excel', 'nhap csv', 'nhap danh sach', 'upload khach hang'],
+    expansion: ['nhap', 'du', 'lieu', 'import', 'khach', 'hang', 'csv', 'excel'],
+  },
+  {
+    phrases: ['gom tin nhan', 'tap trung tin nhan', 'hop thu chung', 'nguon tin nhan', 'cac kenh', 'chat web', 'web chat'],
+    expansion: ['kenh', 'ho', 'tro', 'da', 'kenh', 'omnichannel', 'hop', 'thu', 'chung'],
+  },
+  {
+    phrases: ['ngung gia han', 'ngung su dung', 'dung dich vu', 'cat goi', 'cham dut', 'huy goi', 'xoa tai khoan'],
+    expansion: ['huy', 'dich', 'vu', 'ngung', 'gia', 'han'],
+  },
+  {
+    phrases: ['phieu ho tro', 'yeu cau ho tro', 'bao loi'],
+    expansion: ['ticket', 'ho', 'tro'],
+  },
+  {
+    phrases: ['khan cap', 'gap', 'first response'],
+    expansion: ['urgent', 'sla', 'thoi', 'gian', 'phan', 'hoi'],
+  },
+  {
+    phrases: ['giao viec', 'chi dinh nhan vien', 'tu nhan ticket', 'nhan xu ly', 'phan cong'],
+    expansion: ['phan', 'cong', 'ticket', 'tiep', 'nhan', 'ticket'],
+  },
+  {
+    phrases: ['vong doi', 'trang thai phieu', 'tu dong dong'],
+    expansion: ['trang', 'thai', 'ticket', 'vong', 'doi', 'ticket'],
+  },
+  {
+    phrases: ['gan the', 'nhan khach hang', 'nhom khach hang', 'phan loai khach'],
+    expansion: ['the', 'nhan', 'tag', 'phan', 'khuc', 'segment'],
+  },
+  {
+    phrases: ['ghi chu rieng', 'note noi bo'],
+    expansion: ['ghi', 'chu', 'noi', 'bo', 'internal', 'note'],
+  },
+  {
+    phrases: ['khao sat', 'cham diem', 'danh gia sao'],
+    expansion: ['csat', 'khao', 'sat', 'hai', 'long'],
+  },
+  {
+    phrases: ['quyen han', 'cap bac', 'rbac', 'quyen cua'],
+    expansion: ['phan', 'quyen', 'vai', 'tro', 'role'],
+  },
+  {
+    phrases: ['tich hop erp', 'ket noi api', 'su kien tu dong'],
+    expansion: ['api', 'webhook', 'tich', 'hop'],
+  },
+  {
+    phrases: ['ma hoa', 'sao luu', 'backup', 'aes', 'tls'],
+    expansion: ['bao', 'mat', 'du', 'lieu', 'an', 'toan', 'thong', 'tin'],
+  },
+]
+
+const CRM_DOMAIN_INDICATORS: readonly string[] = [
+  'nexuscrm', 'crm', 'phan mem', 'he thong', 'dich vu', 'goi dich vu', 'goi cuoc',
+  'tich hop', 'ket noi', 'thanh toan', 'hoa don', 'khach hang', 'nhan vien', 'ticket',
+  'tai khoan', 'bao mat', 'du lieu', 'ung dung', 'ban quyen', 'chi nhanh',
+  'van phong dai dien', 'hop dong', 'dao tao', 'huan luyen', 'tong dai', 'chatbot',
+  'danh ba', 'may in', 'ma vach', 'dong bo', 'ngoai tuyen', 'offline', 'on-premise',
+  'on premise', 'api', 'webhook', 'plugin', 'erp', 'ke toan', 'vat', 'hoan tien',
+  'sla', 'bao cao', 'churn', 'nhac cho', 'cuoc goi', 'webrtc', 'gia han', 'huy goi',
+  'dang nhap', 'mat khau', 'phan quyen', 'xuat file', 'nhap file', 'csv', 'excel',
+  '2fa', 'otp', 'csat', 'audit log', 'zalo', 'slack', 'hubspot', 'salesforce',
+  'shopee', 'tiktok', 'misa', 'sap', 'telegram', 'whatsapp', 'bitcoin', 'usdt',
+  'momo', 'vnpay', 'apple watch', 'iphone', 'icloud', 'voip', 'usb token', 'gps',
+  'camera ai', 'fpt', 'viettel',
+]
+
+/**
+ * Distinguishes domain-adjacent unanswerable questions (`no_kb_match` -> transfer to human agent)
+ * from pure off-domain chitchat/trivia (`out_of_scope` -> polite refusal without handoff).
+ */
+export function classifyZeroHitAction(question: string): 'handoff' | 'out_of_scope' {
+  const normalized = normalizeForMatch(question)
+  if (!normalized) return 'out_of_scope'
+  for (const indicator of CRM_DOMAIN_INDICATORS) {
+    if (normalized.includes(indicator)) {
+      return 'handoff'
+    }
+  }
+  return 'out_of_scope'
+}
+
 function buildTokenSet(text: string): Set<string> {
   const norm = normalizeForMatch(text)
   return new Set(norm.split(/[^a-z0-9]+/).filter((t) => t.length >= 2))
 }
 
+function expandQueryWithSynonyms(normalizedQ: string): {
+  expandedTokens: Set<string>
+  synonymMatchedTokens: Set<string>
+} {
+  const expandedTokens = new Set<string>()
+  const synonymMatchedTokens = new Set<string>()
+  const paddedQ = ` ${normalizedQ.replace(/[^a-z0-9]+/g, ' ').trim()} `
+  for (const entry of DOMAIN_SYNONYMS) {
+    let matchedAny = false
+    for (const phrase of entry.phrases) {
+      if (paddedQ.includes(` ${phrase} `)) {
+        matchedAny = true
+        for (const pt of phrase.split(/[^a-z0-9]+/)) {
+          if (pt.length >= 2) synonymMatchedTokens.add(pt)
+        }
+      }
+    }
+    if (matchedAny) {
+      for (const target of entry.expansion) {
+        if (target.length >= 2 && !STOP_WORDS.has(target)) {
+          expandedTokens.add(target)
+        }
+      }
+    }
+  }
+  return { expandedTokens, synonymMatchedTokens }
+}
+
 /**
  * Ranks published Knowledge Base articles using IDF-weighted lexical coverage,
- * Title/Keyword boosting, and an out-of-vocabulary (OOV) abstention gate to avoid
- * answering unsupported feature questions with weak generic keyword overlaps.
+ * optional Vietnamese CRM synonym expansion, Title/Keyword/Phrase boosting,
+ * an out-of-vocabulary (OOV) abstention gate, and optional dynamic Top-K selection
+ * based on relevance score ratio and marginal query-token novelty.
  */
 export function rankKnowledgeArticles(
   question: string,
   articles: Array<{ id: string; title: string; content: string; keywords: string[] }>,
+  options: RankKnowledgeOptions = {},
 ): RetrievedArticle[] {
+  const enableSynonyms = options.enableSynonyms ?? true
+  const dynamicTopK = options.dynamicTopK ?? true
+
   const normalizedQ = normalizeForMatch(question)
-  const qTokens = tokenize(question)
-  if (qTokens.length === 0 || articles.length === 0) return []
+  const origTokens = tokenize(question)
+  if (origTokens.length === 0 || articles.length === 0) return []
+
+  const { expandedTokens, synonymMatchedTokens } = enableSynonyms
+    ? expandQueryWithSynonyms(normalizedQ)
+    : { expandedTokens: new Set<string>(), synonymMatchedTokens: new Set<string>() }
+
+  const origTokenSet = new Set(origTokens)
+  const synOnlyTokens = Array.from(expandedTokens).filter((t) => !origTokenSet.has(t))
+  const allEvalTokens = [...origTokens, ...synOnlyTokens]
 
   const corpusN = articles.length
   const indexed = articles.map((art) => {
@@ -350,10 +516,10 @@ export function rankKnowledgeArticles(
     }
   })
 
-  // Document frequency df(t) across all published KB articles for each query token
+  // Document frequency df(t) across all published KB articles for each query/synonym token
   const dfMap = new Map<string, number>()
   let unseenTokenCount = 0
-  for (const token of qTokens) {
+  for (const token of allEvalTokens) {
     let df = 0
     for (const item of indexed) {
       if (item.allTokens.has(token)) {
@@ -361,39 +527,66 @@ export function rankKnowledgeArticles(
       }
     }
     dfMap.set(token, df)
-    if (df === 0) unseenTokenCount++
+    // Only count truly unseen ORIGINAL query tokens (not covered by corpus and not part of a matched CRM synonym phrase)
+    if (origTokenSet.has(token) && df === 0 && !synonymMatchedTokens.has(token)) {
+      unseenTokenCount++
+    }
   }
 
-  // Smooth IDF; unseen query tokens receive high weight so off-KB integrations/products penalize weak matches
+  // Smooth IDF; unseen original query tokens receive high weight so off-KB integrations/products penalize weak matches
   const idfMap = new Map<string, number>()
-  let totalQueryIdf = 0
-  for (const token of qTokens) {
+  let totalOrigIdf = 0
+  for (const token of origTokens) {
     const df = dfMap.get(token) ?? 0
-    const idf = df === 0 ? Math.log(corpusN + 1) + 1.5 : Math.log((corpusN + 1) / (df + 1)) + 0.5
+    const isSynSource = enableSynonyms && synonymMatchedTokens.has(token) && df === 0
+    const idf = isSynSource
+      ? 0.5
+      : df === 0
+        ? Math.log(corpusN + 1) + 1.5
+        : Math.log((corpusN + 1) / (df + 1)) + 0.5
     idfMap.set(token, idf)
-    totalQueryIdf += idf
+    totalOrigIdf += idf
   }
-  if (totalQueryIdf <= 0) return []
+  if (totalOrigIdf <= 0) return []
+
+  for (const token of synOnlyTokens) {
+    const df = dfMap.get(token) ?? 0
+    const idf = df === 0 ? 0 : Math.log((corpusN + 1) / (df + 1)) + 0.5
+    idfMap.set(token, idf)
+  }
 
   const commonDfCutoff = corpusN >= 5 ? Math.max(2, Math.floor(corpusN * 0.6)) : corpusN
 
-  const scored: Array<RetrievedArticle & { rankScore: number }> = []
+  const scored: Array<
+    RetrievedArticle & {
+      rankScore: number
+      hasKeywordPhraseHit: boolean
+      primaryMatchedOrigTokens: Set<string>
+    }
+  > = []
+  const paddedQ = ` ${normalizedQ.replace(/[^a-z0-9]+/g, ' ').trim()} `
 
   for (const item of indexed) {
-    let matchedIdfSum = 0
+    let matchedOrigIdfSum = 0
+    let matchedSynIdfSum = 0
     let matchedCount = 0
     let discriminativeMatches = 0
     let fieldBoost = 0
+    const primaryMatchedOrigTokens = new Set<string>()
 
-    for (const token of qTokens) {
+    for (const token of origTokens) {
       const inTitle = item.titleTokens.has(token)
       const inKeywords = item.keywordTokens.has(token)
       const inDoc = inTitle || inKeywords || item.allTokens.has(token)
       if (!inDoc) continue
 
       const idf = idfMap.get(token) ?? 0.5
-      matchedIdfSum += idf
+      matchedOrigIdfSum += idf
       matchedCount++
+
+      if (inTitle || inKeywords) {
+        primaryMatchedOrigTokens.add(token)
+      }
 
       if ((dfMap.get(token) ?? corpusN) <= commonDfCutoff) {
         discriminativeMatches++
@@ -403,23 +596,65 @@ export function rankKnowledgeArticles(
       if (inKeywords) fieldBoost += idf * 1.2
     }
 
+    for (const token of synOnlyTokens) {
+      const inTitle = item.titleTokens.has(token)
+      const inKeywords = item.keywordTokens.has(token)
+      const inDoc = inTitle || inKeywords || item.allTokens.has(token)
+      if (!inDoc) continue
+
+      const idf = (idfMap.get(token) ?? 0) * 0.65
+      if (idf <= 0) continue
+      matchedSynIdfSum += idf
+      matchedCount++
+
+      if ((dfMap.get(token) ?? corpusN) <= commonDfCutoff) {
+        discriminativeMatches++
+      }
+
+      if (inTitle) fieldBoost += idf * 1.1
+      if (inKeywords) fieldBoost += idf * 1.0
+    }
+
     let phraseHit = false
-    const paddedQ = ` ${normalizedQ} `
     for (const kw of item.keywordNorms) {
-      if (kw.includes(' ') && paddedQ.includes(` ${kw} `)) {
+      const cleanKw = kw.replace(/[^a-z0-9]+/g, ' ').trim()
+      if (cleanKw.includes(' ') && paddedQ.includes(` ${cleanKw} `)) {
         phraseHit = true
-        fieldBoost += 2.2
+        fieldBoost += 2.6
+      }
+    }
+    if (item.titleNorm.length >= 4) {
+      const titleWords = item.titleNorm.replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+      for (let i = 0; i < titleWords.length - 1; i++) {
+        const bigram = `${titleWords[i]} ${titleWords[i + 1]}`
+        if (bigram.length >= 6 && paddedQ.includes(` ${bigram} `)) {
+          fieldBoost += 0.6
+        }
       }
     }
 
     if (matchedCount === 0) continue
 
-    const weightedCoverage = matchedIdfSum / totalQueryIdf
+    const synBoostDenominator =
+      unseenTokenCount >= 2
+        ? 0
+        : synOnlyTokens.length > 0
+          ? Math.min(matchedSynIdfSum, totalOrigIdf * 0.5)
+          : 0
+    const weightedCoverage = Math.min(1, (matchedOrigIdfSum + synBoostDenominator) / totalOrigIdf)
+
     // Require higher coverage when query introduces unknown/out-of-KB domain nouns
     let minCoverage = phraseHit ? 0.34 : 0.42
     if (corpusN >= 5 && unseenTokenCount >= 2 && !phraseHit) {
       minCoverage = unseenTokenCount >= 4 ? 0.56 : 0.49
     }
+
+    // For synonym-enabled multi-intent queries with zero OOV words and a genuine multi-word KB keyword phrase,
+    // allow a secondary clause match down to 0.25 under dynamic Top-K.
+    const effectiveMinCoverage =
+      enableSynonyms && dynamicTopK && phraseHit && unseenTokenCount === 0
+        ? 0.25
+        : minCoverage
 
     if (corpusN >= 5 && discriminativeMatches === 0 && !phraseHit) {
       continue
@@ -427,13 +662,13 @@ export function rankKnowledgeArticles(
     if (corpusN >= 5 && unseenTokenCount >= 2 && matchedCount <= 2 && !phraseHit && weightedCoverage < 0.52) {
       continue
     }
-    if (weightedCoverage < minCoverage) {
+    if (weightedCoverage < effectiveMinCoverage) {
       continue
     }
 
     const clean = item.art.content.replace(/\s+/g, ' ').trim()
     const excerpt = clean.length > 240 ? `${clean.slice(0, 237)}...` : clean
-    const rankScore = weightedCoverage + fieldBoost / (totalQueryIdf + 1)
+    const rankScore = weightedCoverage + fieldBoost / (totalOrigIdf + 1)
 
     scored.push({
       articleId: item.art.id,
@@ -442,11 +677,54 @@ export function rankKnowledgeArticles(
       excerpt,
       score: Number(weightedCoverage.toFixed(4)),
       rankScore,
+      hasKeywordPhraseHit: phraseHit,
+      primaryMatchedOrigTokens,
     })
   }
 
-  return scored
-    .sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || a.articleId.localeCompare(b.articleId))
-    .slice(0, AI_MAX_SNIPPETS)
-    .map(({ rankScore: _omit, ...rest }) => rest)
+  scored.sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || a.articleId.localeCompare(b.articleId))
+
+  if (!dynamicTopK || scored.length <= 1) {
+    return scored
+      .slice(0, AI_MAX_SNIPPETS)
+      .map(({ rankScore: _r, hasKeywordPhraseHit: _p, primaryMatchedOrigTokens: _m, ...rest }) => rest)
+  }
+
+  // Dynamic Top-K selection: keep top #1, then include additional articles that
+  // represent a distinct secondary multi-intent topic (via KB keyword phrase or
+  // novel title/keyword original query tokens) or a genuine close top-2 tie.
+  const selected: typeof scored = [scored[0]]
+  const coveredPrimaryTokens = new Set<string>(scored[0].primaryMatchedOrigTokens)
+  const topRank = scored[0].rankScore
+  const topCov = scored[0].score
+
+  for (let i = 1; i < scored.length && selected.length < AI_MAX_SNIPPETS; i++) {
+    const cand = scored[i]
+    const relRatio = topRank > 0 ? cand.rankScore / topRank : 0
+
+    const novelPrimaryTokens: string[] = []
+    let primaryNovelIdf = 0
+    for (const tok of cand.primaryMatchedOrigTokens) {
+      if (!coveredPrimaryTokens.has(tok)) {
+        novelPrimaryTokens.push(tok)
+        primaryNovelIdf += idfMap.get(tok) ?? 0
+      }
+    }
+    const primaryNovelIdfRatio = primaryNovelIdf / totalOrigIdf
+
+    const hasDistinctPhraseIntent =
+      cand.hasKeywordPhraseHit && novelPrimaryTokens.length >= 1 && relRatio >= 0.28
+    const hasDistinctPrimaryIntent =
+      primaryNovelIdfRatio >= 0.18 && relRatio >= 0.42 && cand.score >= 0.34
+    const isCloseTie = relRatio >= 0.85 && cand.score >= topCov * 0.85 && selected.length < 2
+
+    if (hasDistinctPhraseIntent || hasDistinctPrimaryIntent || isCloseTie) {
+      selected.push(cand)
+      for (const tok of cand.primaryMatchedOrigTokens) {
+        coveredPrimaryTokens.add(tok)
+      }
+    }
+  }
+
+  return selected.map(({ rankScore: _r, hasKeywordPhraseHit: _p, primaryMatchedOrigTokens: _m, ...rest }) => rest)
 }

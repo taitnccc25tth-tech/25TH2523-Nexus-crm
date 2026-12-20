@@ -41,7 +41,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
           </h1>
           <p>
             Nền tảng chăm sóc khách hàng tập trung cho đội ngũ vận hành. Đăng nhập bằng tài khoản
-            được quản trị viên cấp quyền trên máy chủ PostgreSQL.
+            được quản trị viên cấp quyền.
           </p>
 
           <div className="auth-pillars">

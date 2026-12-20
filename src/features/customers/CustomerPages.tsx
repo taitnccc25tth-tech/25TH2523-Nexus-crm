@@ -129,7 +129,7 @@ export function CustomerListPage() {
       <PageHeader
         eyebrow="Customer Operations"
         title="Khách hàng"
-        description="Hồ sơ, phân nhóm và lịch sử chăm sóc khách hàng trên PostgreSQL."
+        description="Hồ sơ, phân nhóm và lịch sử chăm sóc khách hàng tập trung."
         meta={
           !loading && !error ? (
             <Badge tone="neutral" className="tabular-nums">
@@ -786,7 +786,7 @@ function CustomerFormPage({
         title={mode === 'create' ? 'Tạo khách hàng' : 'Chỉnh sửa khách hàng'}
         description={
           mode === 'create'
-            ? 'Thông tin sẽ được lưu trên PostgreSQL qua backend bảo mật.'
+            ? 'Thông tin sẽ được lưu trực tiếp qua máy chủ bảo mật.'
             : 'Mọi thay đổi sẽ được ghi vào lịch sử hoạt động của hồ sơ.'
         }
         backTo={backHref}

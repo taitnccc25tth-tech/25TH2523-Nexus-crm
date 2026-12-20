@@ -104,6 +104,17 @@ export function normalizeToLifecycleRecord(input: ChurnInputCustomer): CustomerL
     }
   }
 
+  // 4. Inverted lifecycle timestamps (churnedAt < activatedAt)
+  if (record.churnedAt && record.churnedAt.getTime() < record.activatedAt.getTime()) {
+    return {
+      customerId,
+      segment,
+      customerStatus,
+      intervals: [],
+      isMalformed: true,
+    }
+  }
+
   // Single interval from document timestamps
   return {
     customerId,
@@ -156,11 +167,26 @@ export function calculateMonthlyChurnRate(
 ): MonthlyChurnMetric {
   const pStartMs = periodStart.getTime()
   const pEndMs = periodEnd.getTime()
+  if (pEndMs < pStartMs) {
+    return {
+      periodKey,
+      startActiveCount: 0,
+      newCustomersCount: 0,
+      churnedCount: 0,
+      reactivatedCount: 0,
+      endActiveCount: 0,
+      churnRatePercent: 0,
+      hasSufficientData: false,
+      unconvertedTrialDropoffCount: 0,
+      malformedRecordCount: 0,
+    }
+  }
 
   let startActiveCount = 0
   let newCustomersCount = 0
   let churnedCount = 0
   let reactivatedCount = 0
+  let endActiveCount = 0
   let unconvertedTrialDropoffCount = 0
   let malformedRecordCount = 0
 
@@ -175,6 +201,10 @@ export function calculateMonthlyChurnRate(
     if (c.segment === 'trial' || c.customerStatus === 'lead') {
       unconvertedTrialDropoffCount++
       continue
+    }
+
+    if (isCustomerActiveAt(c, periodEnd)) {
+      endActiveCount++
     }
 
     // Check membership in C_start
@@ -220,7 +250,6 @@ export function calculateMonthlyChurnRate(
   const hasSufficientData = startActiveCount > 0
   const churnRatePercent =
     startActiveCount === 0 ? 0 : Math.round((churnedCount / startActiveCount) * 10000) / 100
-  const endActiveCount = startActiveCount - churnedCount + newCustomersCount + reactivatedCount
 
   return {
     periodKey,
@@ -250,6 +279,16 @@ export function calculateQuarterlyCohortChurn(
 ): QuarterlyCohortChurnMetric {
   const qStartMs = quarterStart.getTime()
   const qEndMs = quarterEnd.getTime()
+  if (qEndMs < qStartMs) {
+    return {
+      quarterKey,
+      startActiveCount: 0,
+      cohortChurnedCount: 0,
+      cohortChurnRatePercent: 0,
+      newCustomersInQuarterCount: 0,
+      hasSufficientData: false,
+    }
+  }
 
   let startActiveCount = 0
   let cohortChurnedCount = 0

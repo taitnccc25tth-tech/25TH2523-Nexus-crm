@@ -41,7 +41,7 @@ const metrics = [
   {
     key: 'conversations',
     label: 'Hội thoại',
-    foot: 'Đang theo dõi trên PostgreSQL',
+    foot: 'Đang theo dõi trên hệ thống',
     to: '/inbox',
     icon: MessagesSquare,
   },
@@ -79,7 +79,7 @@ export function DashboardPage() {
             ? 'Tài khoản không có quyền đọc một hoặc nhiều chỉ số dashboard.'
             : cause instanceof Error
               ? cause.message
-              : 'Không thể tải chỉ số từ máy chủ PostgreSQL.',
+              : 'Không thể tải chỉ số từ máy chủ hệ thống.',
         )
       } finally {
         if (!cancelled) setLoading(false)
@@ -124,7 +124,7 @@ export function DashboardPage() {
       <PageHeader
         eyebrow="Customer Operations"
         title="Tổng quan"
-        description={`Xin chào ${profile?.displayName ?? ''}. Các chỉ số được tải trực tiếp từ PostgreSQL theo quyền tài khoản.`}
+        description={`Xin chào ${profile?.displayName ?? ''}. Các chỉ số được tải trực tiếp từ hệ thống theo quyền tài khoản.`}
         actions={
           <Badge
             tone={loading ? 'info' : error ? 'danger' : 'success'}
@@ -218,7 +218,7 @@ export function DashboardPage() {
           <div className="panel-heading">
             <div>
               <h2 className="panel-title">Hoạt động hỗ trợ</h2>
-              <p className="panel-subtitle">Ticket và hội thoại trên PostgreSQL</p>
+              <p className="panel-subtitle">Ticket và hội thoại hiện có</p>
             </div>
             <Badge tone={loading ? 'info' : error ? 'danger' : 'success'} dot>
               {loading ? 'Đang tải' : error ? 'Lỗi tải dữ liệu' : 'Đã đồng bộ'}

@@ -1,22 +1,24 @@
 # 07 — Báo cáo kiểm thử & Thực nghiệm AI
 
-- **Ngày cập nhật:** 2026-12-07
-- **Môi trường kiểm thử:** Windows / PowerShell · Node.js `v24.21.0` (CI chuẩn hóa Node 22 trên Ubuntu) · Express 5 + PostgreSQL (`PGlite` cô lập trong bộ test tự động; smoke test kết nối `pg` trên Supabase) · Playwright Chromium (3 trình duyệt đồng thời) · Live Gemini API (`gemini-3.5-flash-lite`).
-- **Nguyên tắc:** Chỉ ghi nhận kết quả có lệnh thực thi, log kiểm tra và mã thoát thực tế (`EXIT=0`); tách biệt rõ đánh giá ngoại tuyến (`170` câu Retrieval/Intent) với đánh giá End-to-End có gọi Gemini API (`30` câu).
+- **Ngày cập nhật:** 2026-12-20
+- **Môi trường kiểm thử:** Windows / PowerShell · Node.js `v24.21.0` (CI chuẩn hóa Node 22 trên Ubuntu) · Express 5 + PostgreSQL (`PGlite` cô lập trong bộ test tự động; Supabase Session Pooler cho bản chạy cloud) · Playwright Chromium (3 trình duyệt đồng thời) · Live Gemini API (`gemini-3.5-flash-lite`).
+- **Nguyên tắc:** Chỉ ghi nhận kết quả có lệnh thực thi, log kiểm tra và mã thoát thực tế (`EXIT=0`); tách biệt rõ đánh giá ngoại tuyến (`170` câu + `60` câu độc lập unseen) với đánh giá End-to-End có gọi Gemini API (`30` câu gồm `15` câu LLM / `15` câu lọc trước LLM; và `20` câu unseen gồm `12` câu LLM / `8` câu lọc trước LLM).
 
 ## 1. Bảng tổng hợp kiểm thử kỹ thuật & tự động
 
 | Hạng mục | Lệnh thực thi | Kết quả | Chi tiết xác minh |
 |---|---|:---:|---|
-| Build Frontend | `npm run build` | **PASS** | `tsc -b && vite build` (`0` lỗi TypeScript, bundle `660.74 kB` / `183.62 kB` gzip) |
+| Build Frontend | `npm run build` | **PASS** | `tsc -b && vite build` (`0` lỗi TypeScript) |
 | Build Backend | `npm run server:build` | **PASS** | Biên dịch TypeScript Express 5 + PostgreSQL đạt `0` lỗi |
-| Kiểm tra tĩnh (Lint) | `npm run lint` | **PASS** | `oxlint` báo `0` error |
-| Quét khóa bí mật | `npm run check:secrets` | **PASS** | Không phát hiện chuỗi secret rò rỉ trong mã nguồn |
-| Kiểm thử Backend | `npm run test:server` | **PASS (34/34)** | 4 test `music-metadata` + 23 unit test Churn + 7 bộ test tích hợp `PG-1`–`PG-7` |
+| Kiểm tra tĩnh (Lint) | `npm run lint` | **PASS** | `oxlint` báo `0` error (`9` warning có sẵn trên 93 tệp) |
+| Quét khóa bí mật | `npm run check:secrets` | **PASS** | Quét 134 tệp; không phát hiện secret trong mã nguồn (không thay thế bước xoay vòng khóa cũ) |
+| Kiểm thử Backend | `npm run test:server` | **PASS (41/41)** | 4 test `music-metadata` + 29 unit test Churn (`TC-01`–`TC-24` + helpers) + 8 bộ test tích hợp `PG-1`–`PG-8` |
 | Kiểm thử Frontend | `npm run test:frontend` | **PASS (11/11)** | 6 test Voice Calling (`getStats`/PeerJS) + 5 test Waiting Music Controller |
-| E2E 3 trình duyệt thật | `npm run test:e2e:browser` | **PASS (1/1)** | Playwright (`~45.7s`, `0` lỗi trang): `/reports` Churn + upload/preview nhạc chờ + Chat Socket.IO + từ chối cuộc gọi + WebRTC nối máy tự ngắt nhạc chờ |
-| Benchmark AI ngoại tuyến (170Q) | `npm run eval:retrieval` | **PASS** | B2 Action Accuracy **98.82%**, Recall@1 **92.42%**, Hallucinations **0** |
-| Benchmark AI End-to-End (30Q) | `npm run eval:e2e` | **PASS (30/30)** | Model `gemini-3.5-flash-lite` qua HTTP PostgreSQL: Action Accuracy **100.00%**, Fact Coverage **94.06%**, Error Rate **0.00%** |
+| E2E 3 trình duyệt thật | `npm run test:e2e:browser` | **PASS (1/1)** | Playwright (`~42.8s`, `0` lỗi trang) — xuất minh chứng tại [`eval/browser-e2e-proof.json`](../eval/browser-e2e-proof.json) |
+| Benchmark AI ngoại tuyến (170Q) | `npm run eval:retrieval` | **PASS** | B3 Action **100.00%**, Recall@1 **96.97%**, Cit. Prec. Macro **92.42%**, Handoff F1 **100.00%**, Hallucinations **0** |
+| Benchmark Tổng quát độc lập (60Q unseen) | `npm run eval:generalization` | **PASS** | B3 Recall@1 **90.00%**, Cit. Prec. Macro **87.78%**, Action **88.33%**, Handoff F1 **72.73%**, Hallucinations **2** |
+| Live Gemini E2E (30Q: 15 LLM + 15 Guardrail) | `npm run eval:e2e` | **PASS (30/30)** | Model `gemini-3.5-flash-lite`: Cit. Prec. **93.33%**, Handoff Prec. **100.00%**, Fact Cov. LLM **93.11%** |
+| Live Gemini Unseen (20Q: 12 LLM + 8 Guardrail) | `npm run eval:e2e:generalization` | **PASS (17/20)** | Model `gemini-3.5-flash-lite`: LLM Action **91.67%**, Cit. P/R **86.11% / 87.50%** |
 
 ## 2. Chi tiết kiểm thử Backend (`npm run test:server` — 34/34 PASS)
 
@@ -117,4 +119,16 @@ Phân bổ chi tiết 8 nhóm trong chạy thực tế 30 câu (`gemini-3.5-flas
 
 ## 6. Tích hợp liên tục (GitHub Actions CI)
 
-Workflow `.github/workflows/ci.yml` chạy tự động trên Node 22 mỗi khi đẩy mã nguồn hoặc mở Pull Request: `npm ci`, `npm --prefix server ci`, `npm run lint`, `npm run check:secrets`, `npm run build`, `npm run server:build`, `npm run test:server` và `npm run test:frontend`.
+Workflow `.github/workflows/ci.yml` trên Node 22 gồm 3 job:
+1. **`verify`:** `npm ci`, `npm --prefix server ci`, `npm run lint`, `npm run check:secrets`, `npm run build`, `npm run server:build`, `npm run test:server` (41/41), `npm run test:frontend` (11/11).
+2. **`e2e-browser`:** Cài Playwright Chromium và chạy `npm run test:e2e:browser`, xuất artifact `browser-e2e-proof.json`.
+3. **`eval-gemini-live`** *(chạy theo yêu cầu qua `workflow_dispatch`)*: Thực thi `npm run eval:e2e` (30Q) và `npm run eval:e2e:generalization` (20Q) khi đã cấu hình repository secret `GEMINI_API_KEY`, xuất artifact kết quả JSON/CSV.
+
+## 7. Cập nhật sau cải tiến từ điển đồng nghĩa CRM, Dynamic Top-K & Churn Edge Cases (20/12/2026)
+
+- **Churn Analytics (`TC-19`–`TC-24`, `PG-8`):** Kiểm chứng thêm các trường hợp biên: churn 100%, mốc thời gian đảo ngược (`churnedAt < activatedAt`), khách mới gia nhập và churn trong cùng kỳ (tính lại `endActiveCount` chính xác theo `isCustomerActiveAt(c, periodEnd)`), cửa sổ kỳ ngược, nhiều chu kỳ churn/tái kích trong một kỳ, tập rỗng/chỉ có trial và tham số query `months=0/-5/99/abc`. API `GET /api/reports/churn` và giao diện `/reports` công bố rõ cờ `dataSource.isSimulatedSeedData = true` (**dữ liệu vòng đời giả lập seed, không phải dữ liệu kinh doanh thực tế**).
+- **Cải tiến RAG (B2 `bb60f03` → B3):** Mở rộng từ điển đồng nghĩa CRM tiếng Việt (`DOMAIN_SYNONYMS`), chọn số lượng tài liệu linh hoạt theo điểm liên quan và độ mới (`dynamicTopK`), tách biệt `out_of_scope` (`refuse`) khỏi `no_kb_match` (`handoff`).
+  - **170Q Offline:** Recall@1 `92.42% → 96.97%`, MRR `0.9394 → 0.9848`, Citation Precision Micro/Macro `49.32% / 63.84% → 88.51% / 92.42%`, Multi-Intent Full-Recall `62.50% → 68.75%`, Handoff Precision `64.29% → 100.00%`, Hallucinations `0`.
+  - **60Q Generalization (unseen, không tinh chỉnh):** Recall@1 `86.67% → 90.00%`, Citation Precision Micro/Macro `80.00% / 77.78% → 88.89% / 87.78%`, Action Accuracy `78.33% → 88.33%`, Handoff F1 `55.17% → 72.73%`, Multi-Intent Full-Recall `75.00% → 62.50%`, Hallucinations `2`.
+  - **30Q Live Gemini (`gemini-3.5-flash-lite`):** Tách rõ **15 câu gọi Gemini LLM** (`Action 100.00%`, `Fact Cov 93.11%`, `Cit P/R 93.33% / 100.00%`, `Avg Gemini 1,309.6 ms`) và **15 câu lọc trước LLM** (`Action 100.00%`, `Avg E2E 9.3 ms`). Input tokens giảm **22.8%** (`10,397 → 8,027`).
+  - **20Q Unseen Live Gemini:** Tách rõ **12 câu gọi Gemini LLM** (`Action 91.67%`, `Fact Cov 71.53%`, `Cit P/R 86.11% / 87.50%`, `Avg Gemini 1,949.1 ms`) và **8 câu lọc trước LLM** (`Action 75.00%`, `Avg E2E 9.1 ms`). Phân tích 3 lỗi thực tế (`eg-06`: thiếu đồng nghĩa `12 nhân viên / gói thuê bao`; `eg-14`: chuỗi con `'sap'` trùng `'sắp xếp'`; `eg-20`: từ khóa `'thông báo'` lấn lướt OOV `Slack`) làm cơ sở đề xuất nâng cấp `pgvector` ở Chuyên đề tốt nghiệp.

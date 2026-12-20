@@ -73,7 +73,7 @@ export function SettingsPage() {
       <PageHeader
         eyebrow="Workspace Settings"
         title="Cài đặt & Kết nối"
-        description="Thông tin tài khoản đang đăng nhập và trạng thái kết nối máy chủ PostgreSQL API."
+        description="Thông tin tài khoản đang đăng nhập và trạng thái kết nối máy chủ hệ thống."
       />
 
       {error && <Alert tone="error">{error}</Alert>}
@@ -115,7 +115,7 @@ export function SettingsPage() {
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <h2 className="panel-title flex items-center gap-2">
               <Cloud size={16} className="text-indigo-600" />
-              <span>Kết nối hệ thống PostgreSQL</span>
+              <span>Kết nối máy chủ hệ thống</span>
             </h2>
             <Badge tone={apiConnected ? 'success' : 'warning'} dot>
               {apiConnected ? 'Đã kết nối' : 'Đang kiểm tra'}
@@ -125,7 +125,7 @@ export function SettingsPage() {
           <dl className="mt-4 divide-y divide-slate-100 text-sm">
             <InfoRow
               label="Cơ sở dữ liệu"
-              value={apiConnected ? `PostgreSQL (${health?.database ?? 'pg'})` : 'Chưa kết nối'}
+              value={apiConnected ? 'Đã kết nối' : 'Chưa kết nối'}
             />
             <InfoRow
               label="Thời gian thực (Realtime)"
@@ -157,7 +157,7 @@ export function SettingsPage() {
               <span>Thao tác tài khoản</span>
             </h2>
             <p className="panel-subtitle">
-              Tạo liên kết đặt lại mật khẩu an toàn được xác thực trực tiếp trên máy chủ PostgreSQL.
+              Tạo liên kết đặt lại mật khẩu an toàn được xác thực trực tiếp trên máy chủ hệ thống.
             </p>
           </div>
           {profile?.email && (

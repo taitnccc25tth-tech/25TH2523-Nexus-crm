@@ -20,11 +20,14 @@ import { generateGeminiText } from '../ai/gemini.js'
 import {
   CLASSIFY_TICKET_INSTRUCTION,
   KNOWLEDGE_GROUNDING_INSTRUCTION,
+  OUT_OF_SCOPE_RESPONSE,
   SUMMARIZE_CONVERSATION_INSTRUCTION,
+  classifyZeroHitAction,
   detectAssistantIntent,
   rankKnowledgeArticles,
   sanitizeUntrustedContext,
   validateAiOutput,
+  type AssistantIntent,
 } from '../ai/guardrails.js'
 import {
   TICKET_CATEGORIES,
@@ -142,7 +145,9 @@ aiRouter.post(
       status: string,
       requiresHandoff: boolean,
       retrievalMs = 0,
+      intentOverride?: AssistantIntent,
     ) => {
+      const effectiveIntent = intentOverride ?? intent
       const totalMs = Date.now() - startedAt
       await db.query(
         `INSERT INTO ai_logs (id, action, uid, status, model, duration_ms, conversation_id, intent, question_length)
@@ -153,7 +158,7 @@ aiRouter.post(
           status,
           totalMs,
           conversationId ?? null,
-          intent,
+          effectiveIntent,
           question.length,
         ],
       )
@@ -164,7 +169,7 @@ aiRouter.post(
         sources: [],
         citations: [],
         requiresHandoff,
-        intent,
+        intent: effectiveIntent,
         metrics: {
           totalMs,
           retrievalMs,
@@ -214,11 +219,23 @@ aiRouter.post(
     const retrievalMs = Date.now() - retrievalStartedAt
 
     if (hits.length === 0) {
+      const zeroHitAction = classifyZeroHitAction(question)
+      if (zeroHitAction === 'out_of_scope') {
+        await respondShortCircuit(
+          OUT_OF_SCOPE_RESPONSE,
+          'out_of_scope',
+          false,
+          retrievalMs,
+          'out_of_scope',
+        )
+        return
+      }
       await respondShortCircuit(
-        'Thông tin này hiện chưa có trong kho tri thức hoặc nằm ngoài phạm vi hỗ trợ của NexusCRM. Bạn có thể chuyển hội thoại sang nhân viên hỗ trợ để được giải đáp chi tiết hơn.',
+        'Thông tin này hiện chưa có trong kho tri thức của NexusCRM. Bạn có thể chuyển hội thoại sang nhân viên hỗ trợ để được giải đáp chi tiết hơn.',
         'insufficient_data',
         true,
         retrievalMs,
+        'question',
       )
       return
     }

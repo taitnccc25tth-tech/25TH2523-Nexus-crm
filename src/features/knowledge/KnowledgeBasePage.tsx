@@ -321,7 +321,7 @@ export function KnowledgeBasePage() {
       <PageHeader
         eyebrow="Controlled Knowledge Source"
         title="Kho kiến thức"
-        description="Nội dung quản lý tập trung trên PostgreSQL. Chỉ bài viết đã xuất bản được Trợ lý AI sử dụng làm căn cứ."
+        description="Nội dung quản lý tập trung. Chỉ bài viết đã xuất bản được Trợ lý AI sử dụng làm căn cứ."
         meta={
           !loading && !loadError ? (
             <Badge tone="neutral" className="tabular-nums">

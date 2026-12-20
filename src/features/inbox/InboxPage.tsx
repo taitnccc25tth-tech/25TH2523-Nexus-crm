@@ -150,7 +150,7 @@ export function InboxPage() {
       <PageHeader
         eyebrow="Customer Operations"
         title="Hộp thư"
-        description="Hội thoại trực tiếp trên PostgreSQL; danh sách cập nhật tự động theo thời gian thực."
+        description="Hội thoại hỗ trợ trực tiếp; danh sách cập nhật tự động theo thời gian thực."
         meta={
           !loading && !error ? (
             <Badge tone="neutral" className="tabular-nums">

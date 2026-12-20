@@ -108,7 +108,7 @@ export function AppLayout() {
       .join('')
       .toUpperCase() || 'NX'
 
-  const dataSourceLabel = 'PostgreSQL API'
+  const dataSourceLabel = 'Hệ thống trực tuyến'
 
   useEffect(() => {
     if (!mobileOpen) return

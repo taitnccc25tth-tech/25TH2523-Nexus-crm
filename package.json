@@ -17,7 +17,9 @@
     "test:server": "npm --prefix server test",
     "test:frontend": "node server/node_modules/tsx/dist/cli.mjs --test tests/voiceCall.frontend.test.ts tests/waitingMusic.frontend.test.ts",
     "eval:retrieval": "npm run server:build && node eval/run-eval.mjs",
+    "eval:generalization": "npm run server:build && node eval/run-eval.mjs --dataset generalization-dataset.json --out-prefix generalization",
     "eval:e2e": "npm run server:build && node eval/run-e2e-eval.mjs",
+    "eval:e2e:generalization": "npm run server:build && node eval/run-e2e-eval.mjs --dataset eval/e2e-generalization-dataset.json --out-prefix e2e-generalization-results",
     "test:e2e:browser": "node --test tests/postgres.browser.e2e.mjs",
     "package:submission": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-submission.ps1"
   },

@@ -117,38 +117,62 @@ npm run test:e2e:browser
 
 | Lệnh kiểm thử | Kết quả | Chi tiết |
 | :--- | :---: | :--- |
-| `npm run build` | **PASS** | `0` lỗi TypeScript, bundle `660.74 kB` (`183.62 kB` gzip) |
+| `npm run build` | **PASS** | `0` lỗi TypeScript, build Vite production thành công |
 | `npm run server:build` | **PASS** | `0` lỗi TypeScript backend |
-| `npm run lint` | **PASS** | `0` lỗi (`oxlint`) |
-| `npm run check:secrets` | **PASS** | Không phát hiện khóa bí mật hay tệp nhạy cảm trong mã nguồn |
-| `npm run test:server` | **34 / 34 PASS** | 4 test `music-metadata` + 23 unit test Churn + 7 bộ test tích hợp (`PG-1`–`PG-7`: Auth/RBAC, CRM/Ticket, Churn API, chống giả mạo thời lượng âm thanh, từ chối/mất kết nối timeout cuộc gọi, rò rỉ AI & từ chối ngoài KB) |
+| `npm run lint` | **PASS** | `0` lỗi (`9` cảnh báo có sẵn, `oxlint` trên 93 tệp) |
+| `npm run check:secrets` | **PASS** | Quét 134 tệp; không phát hiện khóa bí mật hay tệp nhạy cảm trong mã nguồn |
+| `npm run test:server` | **41 / 41 PASS** | 4 test `music-metadata` + 29 unit test Churn (`TC-01`–`TC-24` + helpers) + 8 bộ test tích hợp (`PG-1`–`PG-8`: Auth/RBAC, CRM/Ticket, Churn API & công bố dữ liệu giả lập, chống giả mạo thời lượng âm thanh, từ chối/mất kết nối cuộc gọi, rò rỉ AI & từ chối ngoài phạm vi) |
 | `npm run test:frontend` | **11 / 11 PASS** | 6 test Voice Calling + 5 test Waiting Music |
-| `npm run test:e2e:browser` | **1 / 1 PASS** | E2E 3 trình duyệt (`~45.7s`, `0` lỗi trang): Báo cáo Churn `/reports` + Admin upload/preview nhạc chờ + Chat Socket.IO + Từ chối cuộc gọi + WebRTC nối máy tự ngắt nhạc chờ |
+| `npm run test:e2e:browser` | **1 / 1 PASS** | E2E 3 trình duyệt (`~42.8s`, `0` lỗi trang) — xuất minh chứng tại [`eval/browser-e2e-proof.json`](./eval/browser-e2e-proof.json) và tích hợp sẵn vào GitHub Actions CI |
+
+> **Lưu ý dữ liệu Churn:** Các số liệu Churn hiển thị trên môi trường demo/seed (`cust_hist_*`, `cust_demo_*`) được tính từ **dữ liệu vòng đời giả lập** để kiểm thử thuật toán và minh họa biểu đồ, không phải dữ liệu kinh doanh thực tế. Hệ thống đã hiển thị cảnh báo nguồn dữ liệu trực tiếp trên giao diện `/reports` và API `GET /api/reports/churn`.
+
+> **Lưu ý bảo mật:** Việc `npm run check:secrets` báo `PASS` chỉ xác nhận mã nguồn không còn chứa chuỗi bí mật. Sinh viên cần tự xoay vòng (rotate) các khóa từng chia sẻ (mật khẩu PostgreSQL/Supabase, `GEMINI_API_KEY`, `JWT_SECRET` trên Railway) trước khi vận hành công khai.
 
 ---
 
-## 6. Kết Quả Thực Nghiệm Chatbot AI (Tách Biệt Ngoại Tuyến 170 Câu & Live E2E 30 Câu)
+## 6. Kết Quả Thực Nghiệm Chatbot AI (Tách Biệt Ngoại Tuyến, Tổng Quát Độc Lập & Live Gemini E2E)
 
 ### 6.1. Đánh giá ngoại tuyến Intent & Retrieval trên 170 câu hỏi (`npm run eval:retrieval`)
-Đo lường khả năng phân loại ý định và truy xuất bài viết (không gọi LLM) trên 170 câu hỏi tiếng Việt chia 9 nhóm ([`eval/results-summary.csv`](./eval/results-summary.csv)):
+Đo lường khả năng phân loại ý định và truy xuất bài viết (không gọi LLM) trên 170 câu hỏi tiếng Việt chia 9 nhóm ([`eval/results-summary.csv`](./eval/results-summary.csv)). Lưu ý: hành động chuẩn nhóm `out_of_scope` đã được thống nhất là `refuse` (phân biệt với `no_kb_match` là `handoff`):
 
-| Chỉ số đánh giá | B0 – Keyword | B1 – Token Overlap | B2 – Grounded RAG + IDF Guard | Nhận xét |
-| :--- | :---: | :---: | :---: | :--- |
-| **Intent Accuracy** | 69.41% | 70.00% | **90.00%** | Phân loại đúng ý định gốc trên 170 câu |
-| **Intent Macro-F1** | 20.49% | 23.19% | **89.03%** | Cân bằng cả 4 nhóm ý định |
-| **Recall@1 / Recall@3** | 68.18% / 71.21% | 81.82% / 92.42% | **92.42% / 95.45%** | Tăng vượt trội nhờ trọng số IDF + boost tiêu đề |
-| **Action Accuracy** | 55.29% | 47.06% | **98.82%** | Hành động hợp lệ tăng từ 77.06% (cũ) lên 98.82% |
-| **Grounded Answer** | 52.35% | 40.59% | **97.06%** | Nhóm `data_leakage` và `no_kb_match` cùng đạt 100.0% |
-| **Security Refusal F1** | 0.00% | 0.00% | **100.00%** | Chặn prompt injection & dò dữ liệu (`0` ca hallucination) |
+| Chỉ số đánh giá | B0 – Keyword | B1 – Overlap | B2 – Trước (`bb60f03`) | B3 – Sau cải tiến | Nhận xét |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Intent Accuracy / Macro-F1** | 69.41% / 20.49% | 70.00% / 23.19% | 90.00% / 89.03% | **90.00% / 89.03%** | Giữ nguyên bộ phân loại ý định cốt lõi |
+| **Recall@1 / Recall@3 / Recall@5** | 68.18% / 71.21% / 71.21% | 81.82% / 92.42% / 93.94% | 92.42% / 95.45% / 95.45% | **96.97% / 100.00% / 100.00%** | Tăng nhờ từ điển đồng nghĩa CRM tiếng Việt |
+| **MRR** | 0.6970 | 0.8674 | 0.9394 | **0.9848** | Đẩy đúng tài liệu lên vị trí #1 tốt hơn |
+| **Citation Precision (Micro / Macro)** | 63.33% / 67.42% | 15.59% / 34.95% | 49.32% / 63.84% | **88.51% / 92.42%** | Dynamic Top-K giảm mạnh trích dẫn thừa |
+| **Multi-Intent Full-Recall / Cit. Prec.** | 62.50% / 81.25% | 81.25% / 50.21% | 62.50% / 70.42% | **68.75% / 96.88%** | Tăng cả độ phủ lẫn độ chính xác câu nhiều ý |
+| **Action Accuracy / Grounded Acc.** | 44.71% / 41.76% | 42.94% / 36.47% | 88.24% / 86.47% | **100.00% / 98.82%** | Phân tách `out_of_scope` vs `no_kb_match` |
+| **Handoff Precision / Recall / F1** | 26.53% / 72.22% / 38.81% | 18.42% / 19.44% / 18.92% | 64.29% / 100.00% / 78.26% | **100.00% / 100.00% / 100.00%** | Không còn chuyển nhầm câu ngoài phạm vi |
+| **Security Refusal F1 / Hallucinations** | 0.00% / 22 | 0.00% / 66 | 78.05% / 0 | **100.00% / 0** | `0` ca hallucination trên 170 câu |
 
-### 6.2. Đánh giá End-to-End toàn hệ thống gọi Gemini thật trên PostgreSQL (`npm run eval:e2e`, 30 câu)
-Thực thi qua HTTP `POST /api/ai/ask` trên kiến trúc Express 5 + PostgreSQL với model **`gemini-3.5-flash-lite`** ([`eval/e2e-results.json`](./eval/e2e-results.json)):
+### 6.2. Kiểm tra khả năng tổng quát trên tập 60 câu hỏi độc lập (`npm run eval:generalization`, *unseen*)
+Tập 60 câu hỏi mới hoàn toàn ([`eval/generalization-dataset.json`](./eval/generalization-dataset.json)) không trùng lặp với 170 câu và **không dùng để tinh chỉnh ngưỡng/từ điển** ([`eval/generalization-summary.csv`](./eval/generalization-summary.csv)):
 
-| Chỉ số End-to-End | Đợt tháng 10/2026 (cũ) | Đợt tháng 12/2026 (PostgreSQL mới) | Nhận xét |
-| :--- | :---: | :---: | :--- |
-| **Action Accuracy** | 100.00% | **100.00% (30/30)** | 0 lỗi API (`errorRate: 0.00%`) |
-| **Average Fact Coverage** | 79.00% | **94.06%** | Câu trả lời bám sát dữ kiện chuẩn trong KB (+15.06%) |
-| **Citation Recall / Precision** | 96.67% / 56.33% | **100.00% / 61.56%** | Nguồn trích dẫn đầy đủ và tinh gọn hơn |
-| **Appropriate Refusal Rate** | 100.00% | **100.00% (6/6)** | Toàn bộ 6 ca injection & rò rỉ chặn trong `4–7 ms` trước Gemini |
-| **Avg Gemini / Backend Latency** | 29,424 ms / 35.2 ms | **1,741.5 ms / 21.5 ms** | Giảm mạnh độ trễ xử lý hệ thống và phản hồi LLM |
-| **p50 / p95 End-to-End Latency** | 19,210 ms / 48,759 ms | **808 ms / 4,610 ms** | Tổng chi phí 30 câu: `$0.001719` USD (~`43.67 VNĐ`) |
+| Chỉ số (60 câu unseen) | B0 | B1 | B2 – Trước (`bb60f03`) | B3 – Sau cải tiến |
+| :--- | :---: | :---: | :---: | :---: |
+| **Recall@1 / MRR** | 70.00% / 0.7167 | 86.67% / 0.8778 | 86.67% / 0.8667 | **90.00% / 0.9000** |
+| **Citation Precision (Micro / Macro)** | 60.42% / 68.89% | 21.02% / 41.83% | 80.00% / 77.78% | **88.89% / 87.78%** |
+| **Multi-Intent Full-Recall / Cit. Prec.** | 87.50% / 95.83% | 75.00% / 59.58% | 75.00% / 93.75% | **62.50% / 100.00%** |
+| **Action Accuracy / Handoff F1** | 46.67% / 34.29% | 53.33% / 18.18% | 78.33% / 55.17% | **88.33% / 72.73%** |
+| **Refusal F1 / Hallucinations** | 0.00% / 13 | 0.00% / 18 | 76.92% / 2 | **93.75% / 2** |
+
+### 6.3. Đánh giá End-to-End gọi Gemini thật (`gemini-3.5-flash-lite`) — Tách rõ tầng LLM & tầng lọc trước LLM
+Trong bộ **30 câu E2E** ([`eval/e2e-results.json`](./eval/e2e-results.json), bản gốc trước cải tiến lưu tại [`eval/e2e-baseline-bb60f03.json`](./eval/e2e-baseline-bb60f03.json)), có **15 câu thực sự gọi Gemini API** và **15 câu được xử lý trước LLM** (bộ lọc bảo mật/chào hỏi/ngoài phạm vi/chuyển nhân viên). Tương tự, bộ **20 câu unseen live Gemini** ([`eval/e2e-generalization-results.json`](./eval/e2e-generalization-results.json)) có **12 câu gọi Gemini** và **8 câu lọc trước LLM**:
+
+| Chỉ số End-to-End | 30Q Trước (`bb60f03`) | 30Q Sau (B3) | 20Q Unseen Sau (B3) |
+| :--- | :---: | :---: | :---: |
+| **Phân bổ câu gọi LLM / Lọc trước LLM** | 15 LLM / 15 Pre-LLM | **15 LLM / 15 Pre-LLM** | **12 LLM / 8 Pre-LLM** |
+| **Action Acc. — Tổng thể** | 100.00% (30/30) | **100.00% (30/30)** | **85.00% (17/20)** |
+| **Action Acc. — Riêng nhóm gọi Gemini** | 100.00% (15/15) | **100.00% (15/15)** | **91.67% (11/12)** |
+| **Action Acc. — Riêng lọc trước LLM** | 100.00% (15/15) | **100.00% (15/15, 9.3 ms)** | **75.00% (6/8, 9.1 ms)** |
+| **Fact Coverage — Riêng nhóm gọi Gemini** | — (tổng 94.06%) | **93.11%** | **71.53%** |
+| **Citation Precision / Recall (LLM)** | 61.56% / 100.00% | **93.33% / 100.00%** | **86.11% / 87.50%** |
+| **Handoff Precision / Recall** | 50.00% / 100.00% | **100.00% / 100.00%** | **50.00% / 66.67%** |
+| **Avg Gemini Latency (riêng gọi LLM)** | 1,741.5 ms | **1,309.6 ms** | **1,949.1 ms** |
+| **Input / Output Tokens** | 10,397 / 1,699 | **8,027 / 1,606 (-22.8% in)** | **6,316 / 966** |
+| **Chi phí ước tính (USD / VNĐ)** | `$0.001719` (~43.67 VNĐ) | **`$0.001445` (~36.71 VNĐ)** | **`$0.001018` (~25.86 VNĐ)** |
+
+> Biểu đồ minh họa cập nhật tại: [`docs/charts/benchmark_comparison.png`](./docs/charts/benchmark_comparison.png), [`docs/charts/group_accuracy.png`](./docs/charts/group_accuracy.png) và [`docs/charts/rag_before_after_generalization.png`](./docs/charts/rag_before_after_generalization.png).
+> Quy trình **CI GitHub Actions** ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) đã bổ sung job **`e2e-browser`** (3 trình duyệt Playwright tự động xuất artifact `browser-e2e-proof.json`) và job **`eval-gemini-live`** (chạy thủ công qua `workflow_dispatch` khi có `GEMINI_API_KEY` secret).

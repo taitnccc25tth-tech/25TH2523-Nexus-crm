@@ -22,7 +22,7 @@ export function BackendSetupState() {
         <span className="empty-icon"><Settings2 size={20} /></span>
         <h2>Chưa kết nối máy chủ API</h2>
         <p>
-          Khởi chạy backend PostgreSQL tại <code>server/</code> để xác thực và tải dữ liệu thực tế.
+          Khởi chạy máy chủ backend tại <code>server/</code> để xác thực và tải dữ liệu thực tế.
         </p>
         <Link className="primary-button mt-5 w-full" to="/login">Đến trang đăng nhập</Link>
       </section>

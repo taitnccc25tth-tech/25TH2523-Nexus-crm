@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 
@@ -180,21 +180,30 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
   const custPage = await custCtx.newPage()
 
   const pageErrors = []
+  const proofSteps = []
+  const testStartedAt = new Date().toISOString()
+  const tStart = Date.now()
+  const recordStep = (name) => {
+    proofSteps.push({ step: name, status: 'pass', at: new Date().toISOString(), elapsedMs: Date.now() - tStart })
+  }
   adminPage.on('pageerror', (err) => pageErrors.push(`admin: ${err.message}`))
   agentPage.on('pageerror', (err) => pageErrors.push(`agent: ${err.message}`))
   custPage.on('pageerror', (err) => pageErrors.push(`cust: ${err.message}`))
 
   try {
-    // 1. Admin logs in -> verifies PostgreSQL badge, live Churn analytics on /reports, and Waiting Music upload + reload persistence
+    // 1. Admin logs in -> verifies status badge, live Churn analytics + simulated data notice on /reports, and Waiting Music upload + reload persistence
     await loginOnPage(adminPage, 'admin@nexuscrm.local', '/dashboard')
-    await adminPage.getByText('PostgreSQL API').first().waitFor({ state: 'visible', timeout: 15_000 })
+    await adminPage.getByText('Hệ thống trực tuyến').first().waitFor({ state: 'visible', timeout: 15_000 })
+    recordStep('admin_login_and_status_badge')
 
     await adminPage.goto(`${BASE_URL}/reports`, { waitUntil: 'domcontentloaded' })
     await adminPage.getByTestId('reports-churn-kpi').waitFor({ state: 'visible', timeout: 20_000 })
     const churnKpiText = (await adminPage.getByTestId('reports-churn-kpi').textContent()) ?? ''
     assert.match(churnKpiText, /\d+\.\d{2}%/, `Expected live Churn % in KPI, got: ${churnKpiText}`)
+    await adminPage.getByTestId('churn-simulated-data-notice').waitFor({ state: 'visible', timeout: 10_000 })
     await adminPage.getByTestId('reports-churn-table').waitFor({ state: 'visible', timeout: 10_000 })
     assert.ok((await adminPage.locator('[data-testid="reports-churn-table"] tbody tr').count()) >= 6)
+    recordStep('admin_churn_dashboard_and_simulated_disclosure')
 
     await adminPage.goto(`${BASE_URL}/settings`, { waitUntil: 'domcontentloaded' })
     await adminPage.getByTestId('admin-waiting-music-panel').waitFor({ state: 'visible', timeout: 20_000 })
@@ -223,6 +232,7 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
     await adminPage.waitForTimeout(250)
     assert.equal(await previewBtn.getAttribute('aria-label'), 'Tạm dừng nghe thử')
     await previewBtn.click()
+    recordStep('admin_waiting_music_upload_reload_preview')
 
     // 2. Agent logs in -> verifies real-time Socket.IO Inbox message delivery with Customer Portal!
     await loginOnPage(agentPage, 'agent@nexuscrm.local', '/dashboard')
@@ -239,6 +249,7 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
       .locator('p')
       .filter({ hasText: 'Chào anh Huy, Agent đã nhận yêu cầu trên PostgreSQL!' })
       .waitFor({ state: 'visible', timeout: 10_000 })
+    recordStep('agent_customer_login_and_realtime_inbox')
 
     // 3. Call Rejection & Cancel Scenarios (Customer inbound -> Agent reject -> Customer cancel stops music; Agent outbound -> Customer reject)
     await agentPage.getByTestId('voice-enable-shift-btn').click()
@@ -281,6 +292,7 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
         agentPage.getByTestId('active-voice-call-card').waitFor({ state: 'hidden', timeout: 15_000 }),
       ])
     }
+    recordStep('call_rejection_inbound_and_outbound')
 
     // 4. Live 2-Browser PeerJS + WebRTC Voice Call + Waiting Music Playback & Auto-Stop on Connect!
     await callBtn.waitFor({ state: 'visible', timeout: 20_000 })
@@ -315,6 +327,29 @@ test('PG-E2E-1: Full 3-browser PostgreSQL CRM + Socket.IO Realtime Chat + Admin 
     ])
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`)
+    recordStep('live_webrtc_call_and_waiting_music_autostop')
+
+    const proofOut = process.env.E2E_PROOF_OUTPUT || join(process.cwd(), 'eval', 'browser-e2e-proof.json')
+    mkdirSync(dirname(proofOut), { recursive: true })
+    writeFileSync(
+      proofOut,
+      JSON.stringify(
+        {
+          suite: 'PG-E2E-1',
+          browserContexts: ['admin', 'agent', 'customer'],
+          status: 'PASS',
+          startedAt: testStartedAt,
+          finishedAt: new Date().toISOString(),
+          totalDurationMs: Date.now() - tStart,
+          pageErrorsCount: pageErrors.length,
+          churnKpiSample: churnKpiText.trim(),
+          steps: proofSteps,
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    )
   } finally {
     await adminCtx.close().catch(() => undefined)
     await agentCtx.close().catch(() => undefined)

@@ -752,3 +752,117 @@ test('P2 & P4: Gia hạn trial (totalExtensionDays) và Compounded thừa kế h
   ])
   assert.equal(compoundedWithMissing.hasSufficientData, false)
 })
+
+test('TC-19: Churn 100% — toàn bộ C_start rời bỏ -> 100.00%, endActiveCount = 0', () => {
+  const start = new Date('2026-04-01T00:00:00.000Z')
+  const end = new Date('2026-04-30T23:59:59.999Z')
+  const customers: CustomerChurnRecord[] = Array.from({ length: 5 }, (_, idx) => ({
+    id: `all-churn-${idx}`,
+    segment: 'standard',
+    customerStatus: 'churned',
+    activatedAt: new Date('2025-12-01T00:00:00.000Z'),
+    churnedAt: new Date('2026-04-15T00:00:00.000Z'),
+  }))
+  const metric = calculateMonthlyChurnRate(customers, start, end, '2026-04')
+  assert.equal(metric.startActiveCount, 5)
+  assert.equal(metric.churnedCount, 5)
+  assert.equal(metric.churnRatePercent, 100.0)
+  assert.equal(metric.endActiveCount, 0)
+  assert.equal(metric.hasSufficientData, true)
+})
+
+test('TC-20: Mốc thời gian đảo ngược (churnedAt < activatedAt) -> isMalformed = true, loại khỏi tỷ lệ', () => {
+  const start = new Date('2026-04-01T00:00:00.000Z')
+  const end = new Date('2026-04-30T23:59:59.999Z')
+  const customers: CustomerChurnRecord[] = [
+    {
+      id: 'valid-c',
+      segment: 'standard',
+      customerStatus: 'active',
+      activatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      churnedAt: null,
+    },
+    {
+      id: 'inverted-dates',
+      segment: 'standard',
+      customerStatus: 'churned',
+      activatedAt: new Date('2026-03-20T00:00:00.000Z'),
+      churnedAt: new Date('2026-03-10T00:00:00.000Z'),
+    },
+  ]
+  const metric = calculateMonthlyChurnRate(customers, start, end, '2026-04')
+  assert.equal(metric.startActiveCount, 1)
+  assert.equal(metric.churnedCount, 0)
+  assert.equal(metric.malformedRecordCount, 1)
+  assert.equal(metric.churnRatePercent, 0)
+})
+
+test('TC-21: Khách mới gia nhập và churn trong cùng kỳ -> không làm sai endActiveCount', () => {
+  const start = new Date('2026-05-01T00:00:00.000Z')
+  const end = new Date('2026-05-31T23:59:59.999Z')
+  const customers: CustomerChurnRecord[] = [
+    {
+      id: 'base-active',
+      segment: 'standard',
+      customerStatus: 'active',
+      activatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      churnedAt: null,
+    },
+    {
+      id: 'join-and-churn',
+      segment: 'standard',
+      customerStatus: 'churned',
+      activatedAt: new Date('2026-05-05T00:00:00.000Z'),
+      churnedAt: new Date('2026-05-20T00:00:00.000Z'),
+    },
+  ]
+  const metric = calculateMonthlyChurnRate(customers, start, end, '2026-05')
+  assert.equal(metric.startActiveCount, 1)
+  assert.equal(metric.newCustomersCount, 1)
+  assert.equal(metric.churnedCount, 0)
+  assert.equal(metric.endActiveCount, 1)
+})
+
+test('TC-22: Cửa sổ kỳ không hợp lệ (periodEnd < periodStart) -> trả về an toàn hasSufficientData = false', () => {
+  const start = new Date('2026-06-30T00:00:00.000Z')
+  const end = new Date('2026-06-01T00:00:00.000Z')
+  const monthly = calculateMonthlyChurnRate([], start, end, '2026-06')
+  assert.equal(monthly.hasSufficientData, false)
+  assert.equal(monthly.churnRatePercent, 0)
+  const quarterly = calculateQuarterlyCohortChurn([], start, end, '2026-Q2')
+  assert.equal(quarterly.hasSufficientData, false)
+  assert.equal(quarterly.cohortChurnRatePercent, 0)
+})
+
+test('TC-23: Nhiều chu kỳ churn/tái kích trong cùng 1 kỳ -> churnedCount không vượt C_start (<=100%)', () => {
+  const start = new Date('2026-07-01T00:00:00.000Z')
+  const end = new Date('2026-07-31T23:59:59.999Z')
+  const customer: CustomerLifecycleRecord = {
+    customerId: 'multi-cycle',
+    intervals: [
+      { startAt: new Date('2026-01-01T00:00:00.000Z'), endAt: new Date('2026-07-05T00:00:00.000Z') },
+      { startAt: new Date('2026-07-10T00:00:00.000Z'), endAt: new Date('2026-07-25T00:00:00.000Z') },
+    ],
+  }
+  const metric = calculateMonthlyChurnRate([customer], start, end, '2026-07')
+  assert.equal(metric.startActiveCount, 1)
+  assert.equal(metric.churnedCount, 1)
+  assert.equal(metric.churnRatePercent, 100.0)
+  assert.equal(metric.endActiveCount, 0)
+})
+
+test('TC-24: Tập rỗng và chỉ có trial -> hasSufficientData = false, compounded không đủ dữ liệu', () => {
+  const start = new Date('2026-08-01T00:00:00.000Z')
+  const end = new Date('2026-08-31T23:59:59.999Z')
+  const trialOnly: CustomerChurnRecord[] = [
+    { id: 't1', segment: 'trial', customerStatus: 'lead', createdAt: new Date('2026-07-01T00:00:00.000Z') },
+    { id: 't2', segment: 'trial', customerStatus: 'lead', createdAt: new Date('2026-07-10T00:00:00.000Z') },
+  ]
+  const mEmpty = calculateMonthlyChurnRate([], start, end, '2026-08')
+  const mTrial = calculateMonthlyChurnRate(trialOnly, start, end, '2026-08')
+  assert.equal(mEmpty.hasSufficientData, false)
+  assert.equal(mTrial.hasSufficientData, false)
+  assert.equal(mTrial.unconvertedTrialDropoffCount, 2)
+  assert.equal(mTrial.churnRatePercent, 0)
+  assert.equal(calculateCompoundedChurnMetric([]).hasSufficientData, false)
+})

@@ -1,8 +1,8 @@
 # 09 — Báo cáo nghiệm thu
 
-- **Ngày cập nhật:** 2026-12-07
+- **Ngày cập nhật:** 2026-12-20
 - **Phạm vi:** Toàn bộ mã nguồn NexusCRM AI trên kiến trúc **React 19 + Express 5 + PostgreSQL + JWT + Socket.IO + PeerJS/WebRTC + Call Waiting Music + Gemini AI**.
-- **Phương pháp xác minh:** Đối chiếu mã nguồn thực tế, chạy đầy đủ build, lint, quét secret, kiểm thử đơn vị/tích hợp backend PostgreSQL, kiểm thử đơn vị frontend, Playwright E2E 3 trình duyệt và thực nghiệm AI (170Q ngoại tuyến + 30Q E2E trực tiếp với Gemini).
+- **Phương pháp xác minh:** Đối chiếu mã nguồn thực tế, chạy đầy đủ build, lint, quét secret, kiểm thử đơn vị/tích hợp backend PostgreSQL (`41/41`), kiểm thử đơn vị frontend (`11/11`), Playwright E2E 3 trình duyệt (`browser-e2e-proof.json`) và thực nghiệm AI (170Q + 60Q unseen ngoại tuyến; 30Q + 20Q unseen live Gemini `gemini-3.5-flash-lite`).
 
 ## 1. Bảng tiêu chí nghiệm thu
 
@@ -11,15 +11,15 @@
 | T1 | Build Frontend & Backend | **PASS** | `npm run build` (`660.74 kB`) và `npm run server:build` đều `EXIT=0`, `0` lỗi TypeScript |
 | T2 | Kiểm tra chất lượng mã (Lint) | **PASS** | `npm run lint` (`oxlint`): `0` error |
 | T3 | Xử lý nghiệp vụ tập trung qua Backend | **PASS** | 68 REST API endpoints + Socket.IO RBAC; không truy vấn DB trực tiếp hay đặt API key AI ở frontend |
-| T4 | Kiểm thử Backend & Cô lập RBAC | **PASS** | `npm run test:server`: **34/34 PASS** (4 test `music-metadata` + 23 unit test Churn + 7 bộ test `PG-1`–`PG-7`) |
+| T4 | Kiểm thử Backend & Cô lập RBAC | **PASS** | `npm run test:server`: **41/41 PASS** (4 test `music-metadata` + 29 unit test Churn `TC-01`–`TC-24` + 8 bộ test `PG-1`–`PG-8`) |
 | T5 | Kiểm thử Frontend Voice & Nhạc chờ | **PASS** | `npm run test:frontend`: **11/11 PASS** |
-| T6 | Kiểm thử E2E trình duyệt (UI + Churn + WebRTC) | **PASS** | `npm run test:e2e:browser`: **1/1 PASS** (~45.7s, `0` lỗi trang) |
-| T7 | Tương thích PostgreSQL Cloud & Migration | **PASS** | `db:migrate` (24 bảng) + `db:seed` (18 khách hàng kèm lịch sử Churn) + `/api/health` & `/api/reports/churn` |
-| T8 | Đánh giá Benchmark Chatbot AI (170Q + 30Q E2E) | **PASS** | Offline 170Q: Action 98.82%, `data_leakage` 100%, `no_kb_match` 100%; Live 30Q Gemini: **30/30 PASS** |
+| T6 | Kiểm thử E2E trình duyệt (UI + Churn + WebRTC) | **PASS** | `npm run test:e2e:browser`: **1/1 PASS** (`~42.8s`, `0` lỗi trang, [`eval/browser-e2e-proof.json`](../eval/browser-e2e-proof.json)) |
+| T7 | Tương thích PostgreSQL Cloud & Migration | **PASS** | `db:migrate` (24 bảng) + `db:seed` (18 khách hàng giả lập kèm cảnh báo `dataSource.isSimulatedSeedData`) |
+| T8 | Đánh giá Benchmark Chatbot AI (170Q/60Q + 30Q/20Q E2E) | **PASS** | 170Q B3: Cit. Prec. Macro **92.42%**, Handoff F1 **100%**; 60Q Unseen: Action **88.33%**; 30Q Live Gemini (15 LLM / 15 Pre-LLM): Cit. Prec. **93.33%**, Handoff **100%**; 20Q Unseen Live: LLM Action **91.67%** |
 | T9 | Quản trị & Phát Nhạc chờ cuộc gọi | **PASS** | Upload MP3/WAV/OGG kiểm tra magic bytes + thời lượng nhị phân (`music-metadata`) phía backend, thay thế theo phiên bản, signed stream token |
 | T10 | Bộ tài liệu kỹ thuật & hướng dẫn | **PASS** | Đầy đủ `README.md` và bộ tài liệu `docs/` (00–10) đồng bộ với mã nguồn PostgreSQL 24 bảng |
 | T11 | Đóng gói mã nguồn & GitHub sạch | **PASS** | Nhánh `main` sạch không chứa file cấu hình cũ, có `package-submission.ps1` loại trừ đầy đủ secret/build |
-| T12 | CI tự động trên GitHub Actions | **PASS** | `.github/workflows/ci.yml` chạy Node 22 kiểm tra lint, secret scan, build và toàn bộ test backend/frontend |
+| T12 | CI tự động trên GitHub Actions | **PASS** | `.github/workflows/ci.yml` chạy Node 22: `verify` + `e2e-browser` (3 trình duyệt Playwright) + `eval-gemini-live` (`workflow_dispatch`) |
 | T13 | Vệ sinh bảo mật khóa bí mật (Secret Hygiene) | **PASS** | `npm run check:secrets` PASS; kiểm tra trực tiếp toàn bộ git blobs không chứa khóa bí mật / mật khẩu DB |
 | T14 | Triển khai Production quy mô lớn (TURN TLS 443 / Object Storage / Rotate Secrets) | **ĐỀ XUẤT TRIỂN KHAI** | Trước khi đưa lên môi trường công khai cần xoay vòng (rotate) các khóa đã chia sẻ, bổ sung TURN TLS 443 và Object Storage |
 

@@ -1,4 +1,5 @@
-﻿variant,questions,intentAccuracy,intentMacroF1,recall1,recall3,recall5,mrr,citationAccuracy,actionAccuracy,groundedAnswerAccuracy,handoffF1,refusalF1,hallucinations,p50_ms,p95_ms,errorRate
-B0,170,69.41%,20.49%,68.18%,71.21%,71.21%,0.6970,63.33%,55.29%,52.35%,57.89%,0.00%,22,0.609,1.321,0.00%
-B1,170,70.00%,23.19%,81.82%,92.42%,93.94%,0.8674,15.59%,47.06%,40.59%,30.43%,0.00%,66,1.438,2.590,0.00%
-B2,170,90.00%,89.03%,92.42%,95.45%,95.45%,0.9394,49.32%,98.82%,97.06%,98.18%,100.00%,0,2.884,5.449,0.00%
+﻿variant,questions,intentAccuracy,intentMacroF1,recall1,recall3,recall5,mrr,citationAccuracy,citationPrecisionMacro,multiIntentFullRecall,multiIntentCitPrec,actionAccuracy,groundedAnswerAccuracy,handoffPrecision,handoffRecall,handoffF1,refusalF1,hallucinations,p50_ms,p95_ms,errorRate
+B0,170,69.41%,20.49%,68.18%,71.21%,71.21%,0.6970,63.33%,67.42%,62.50%,81.25%,44.71%,41.76%,26.53%,72.22%,38.81%,0.00%,22,0.456,1.036,0.00%
+B1,170,70.00%,23.19%,81.82%,92.42%,93.94%,0.8674,15.59%,34.95%,81.25%,50.21%,42.94%,36.47%,18.42%,19.44%,18.92%,0.00%,66,1.264,2.457,0.00%
+B2,170,90.00%,89.03%,92.42%,95.45%,95.45%,0.9394,49.32%,63.84%,62.50%,70.42%,88.24%,86.47%,64.29%,100.00%,78.26%,78.05%,0,2.397,5.079,0.00%
+B3,170,90.00%,89.03%,96.97%,100.00%,100.00%,0.9848,88.51%,92.42%,68.75%,96.88%,100.00%,98.82%,100.00%,100.00%,100.00%,100.00%,0,2.537,5.490,0.00%

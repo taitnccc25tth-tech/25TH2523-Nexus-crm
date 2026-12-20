@@ -52,6 +52,12 @@ interface ChurnAnalyticsResponse {
     multiPeriod: string
     scope: string
   }
+  dataSource?: {
+    isSimulatedSeedData: boolean
+    simulatedRecordCount: number
+    totalCustomerCount: number
+    note: string
+  }
   summary: {
     hasSufficientData: boolean
     latestPeriodKey: string | null
@@ -176,10 +182,10 @@ export function ReportsPage() {
       <PageHeader
         eyebrow="Workspace Analytics"
         title="Báo cáo vận hành & Churn"
-        description="Số liệu tổng hợp trực tiếp từ các bản ghi ticket, khách hàng và lịch sử vòng đời trên PostgreSQL."
+        description="Số liệu tổng hợp trực tiếp từ các bản ghi ticket, khách hàng và lịch sử vòng đời."
         actions={
           <Badge tone={loading ? 'info' : error ? 'danger' : 'success'} dot>
-            {loading ? 'Đang tải' : error ? 'Lỗi truy cập' : 'Dữ liệu thực tế'}
+            {loading ? 'Đang tải' : error ? 'Lỗi truy cập' : 'Trực tiếp từ CSDL'}
           </Badge>
         }
       />
@@ -221,7 +227,7 @@ export function ReportsPage() {
             <Metric
               label="Khách hàng"
               value={customerCount}
-              detail="Hồ sơ hiện có trên PostgreSQL"
+              detail="Hồ sơ hiện có trên hệ thống"
               icon={<UsersRound size={17} />}
             />
             <Metric
@@ -313,6 +319,18 @@ export function ReportsPage() {
 
               {hasChurnData && churn ? (
                 <div className="mt-4 space-y-5">
+                  {churn.dataSource?.isSimulatedSeedData && (
+                    <div
+                      data-testid="churn-simulated-data-notice"
+                      className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900"
+                    >
+                      <Info size={14} className="mt-0.5 shrink-0 text-amber-600" />
+                      <span>
+                        <strong>Lưu ý nguồn dữ liệu:</strong> {churn.dataSource.note}{' '}
+                        ({churn.dataSource.simulatedRecordCount}/{churn.dataSource.totalCustomerCount} bản ghi seed).
+                      </span>
+                    </div>
+                  )}
                   {/* 4 summary highlights */}
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">

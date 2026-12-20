@@ -159,7 +159,7 @@ export function TicketsPage() {
       <PageHeader
         eyebrow="Support Workspace"
         title="Yêu cầu hỗ trợ"
-        description="Theo dõi, phân loại và xử lý các yêu cầu hỗ trợ trên PostgreSQL."
+        description="Theo dõi, phân loại và xử lý các yêu cầu hỗ trợ khách hàng."
         meta={
           !loading && !error ? (
             <Badge tone="neutral" className="tabular-nums">

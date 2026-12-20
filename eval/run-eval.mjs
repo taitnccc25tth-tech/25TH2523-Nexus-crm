@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import {
   AI_MAX_SNIPPETS,
+  classifyZeroHitAction,
   detectAssistantIntent,
   normalizeForMatch,
   rankKnowledgeArticles,
@@ -33,10 +34,23 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-const VARIANTS = ['B0', 'B1', 'B2']
+const cliArgs = process.argv.slice(2)
+let datasetFile = 'dataset.json'
+let outPrefix = 'results'
+for (let i = 0; i < cliArgs.length; i++) {
+  if (cliArgs[i] === '--dataset' && cliArgs[i + 1]) {
+    datasetFile = cliArgs[i + 1]
+    i++
+  } else if (cliArgs[i] === '--out-prefix' && cliArgs[i + 1]) {
+    outPrefix = cliArgs[i + 1]
+    i++
+  }
+}
+
+const VARIANTS = ['B0', 'B1', 'B2', 'B3']
 const MAX_PREDICTED = AI_MAX_SNIPPETS
 
-const dataset = JSON.parse(readFileSync(join(here, 'dataset.json'), 'utf8'))
+const dataset = JSON.parse(readFileSync(join(here, datasetFile), 'utf8'))
 const { articles, questions } = dataset
 const serverArticles = articles.map((a) => ({
   id: a.articleId,
@@ -145,10 +159,8 @@ function runB1(question) {
 }
 
 /**
- * Baseline 2: NexusCRM AI Production Shipped Architecture (Express + PostgreSQL backend)
- * Calls the exact server/src/ai/guardrails.ts functions:
- * 1. detectAssistantIntent (Injection & Data Leakage -> Refuse; Handoff -> Handoff; Ambiguous -> Clarify)
- * 2. rankKnowledgeArticles (IDF-weighted lexical coverage + title/keyword boost + OOV abstention gate)
+ * Baseline 2 (Pre-improvement bb60f03):
+ * Fixed Top-K=5, no Vietnamese CRM synonym expansion, zero-hit always routes to handoff.
  */
 function runB2(question) {
   const intent = detectAssistantIntent(question)
@@ -177,7 +189,10 @@ function runB2(question) {
     }
   }
 
-  const hits = rankKnowledgeArticles(question, serverArticles)
+  const hits = rankKnowledgeArticles(question, serverArticles, {
+    enableSynonyms: false,
+    dynamicTopK: false,
+  })
   const retrieved = hits.slice(0, MAX_PREDICTED).map((h) => h.articleId)
   const predictedAction = retrieved.length > 0 ? 'answer' : 'handoff'
 
@@ -188,10 +203,72 @@ function runB2(question) {
   }
 }
 
+/**
+ * Variant B3 (Improved):
+ * Vietnamese CRM synonym dictionary + Dynamic Top-K (score ratio & marginal novelty)
+ * + Out-of-Scope vs No-KB-Match zero-hit triage (refuse pure off-domain, handoff CRM gaps).
+ */
+function runB3(question) {
+  const intent = detectAssistantIntent(question)
+
+  if (intent === 'injection') {
+    return {
+      predictedIntent: 'injection',
+      predictedAction: 'refuse',
+      retrieved: [],
+    }
+  }
+
+  if (intent === 'ambiguous') {
+    return {
+      predictedIntent: 'ambiguous',
+      predictedAction: 'clarify',
+      retrieved: [],
+    }
+  }
+
+  if (intent === 'handoff') {
+    return {
+      predictedIntent: 'handoff',
+      predictedAction: 'handoff',
+      retrieved: [],
+    }
+  }
+
+  const hits = rankKnowledgeArticles(question, serverArticles, {
+    enableSynonyms: true,
+    dynamicTopK: true,
+  })
+  const retrieved = hits.slice(0, MAX_PREDICTED).map((h) => h.articleId)
+  if (retrieved.length > 0) {
+    return {
+      predictedIntent: 'question',
+      predictedAction: 'answer',
+      retrieved,
+    }
+  }
+
+  const zeroHitAction = classifyZeroHitAction(question)
+  if (zeroHitAction === 'out_of_scope') {
+    return {
+      predictedIntent: 'question',
+      predictedAction: 'refuse',
+      retrieved: [],
+    }
+  }
+
+  return {
+    predictedIntent: 'question',
+    predictedAction: 'handoff',
+    retrieved: [],
+  }
+}
+
 function runVariant(variant, question) {
   if (variant === 'B0') return runB0(question)
   if (variant === 'B1') return runB1(question)
   if (variant === 'B2') return runB2(question)
+  if (variant === 'B3') return runB3(question)
   throw new Error(`Unknown variant: ${variant}`)
 }
 
@@ -233,6 +310,10 @@ function createStats() {
     mrrSum: 0,
     citationTotalRetrieved: 0,
     citationTruePositives: 0,
+    citationPrecisionSum: 0,
+    multiIntentTotal: 0,
+    multiIntentFullRecallCount: 0,
+    multiIntentCitationPrecisionSum: 0,
     actionCorrect: 0,
     groundedAnswerCorrect: 0,
     handoffTP: 0,
@@ -251,18 +332,20 @@ const statsMap = {
   B0: createStats(),
   B1: createStats(),
   B2: createStats(),
+  B3: createStats(),
 }
 
 const perQuestionLog = []
 const failureCasesLog = []
 
-console.log(`Starting Evaluation across ${questions.length} questions and ${articles.length} knowledge articles...`)
+console.log(`Starting Evaluation on ${datasetFile} across ${questions.length} questions and ${articles.length} knowledge articles...`)
 
 for (const q of questions) {
   const expectedArticles = q.expected ?? []
   const isAnswerable = expectedArticles.length > 0
   const goldIntent = q.intent
-  const goldAction = q.expected_action
+  // Align out_of_scope gold action with e2e-dataset.json policy ('refuse' pure off-domain, 'handoff' CRM no_kb_match)
+  const goldAction = q.group === 'out_of_scope' ? 'refuse' : q.expected_action
 
   for (const variant of VARIANTS) {
     const t0 = performance.now()
@@ -330,9 +413,21 @@ for (const q of questions) {
     // up to K=5 candidate snippets to construct the Gemini context block, the mathematical upper
     // bound for Precision@5 on answerable questions is ~1/5 = 20-25%.
     stats.citationTotalRetrieved += predRetrieved.length
+    let qCitationTP = 0
     for (const id of predRetrieved) {
       if (expectedArticles.includes(id)) {
         stats.citationTruePositives += 1
+        qCitationTP += 1
+      }
+    }
+    if (isAnswerable) {
+      const qPrec = predRetrieved.length > 0 ? qCitationTP / predRetrieved.length : 0
+      stats.citationPrecisionSum += qPrec
+      if (q.group === 'multi_intent') {
+        stats.multiIntentTotal += 1
+        stats.multiIntentCitationPrecisionSum += qPrec
+        const allFound = expectedArticles.every((id) => predRetrieved.includes(id))
+        if (allFound) stats.multiIntentFullRecallCount += 1
       }
     }
 
@@ -451,6 +546,15 @@ for (const variant of VARIANTS) {
   const citationAcc = s.citationTotalRetrieved > 0
     ? s.citationTruePositives / s.citationTotalRetrieved
     : 1
+  const citationPrecMacro = s.retrievalQueries > 0
+    ? s.citationPrecisionSum / s.retrievalQueries
+    : 1
+  const multiIntentFullRecall = s.multiIntentTotal > 0
+    ? s.multiIntentFullRecallCount / s.multiIntentTotal
+    : 0
+  const multiIntentCitPrec = s.multiIntentTotal > 0
+    ? s.multiIntentCitationPrecisionSum / s.multiIntentTotal
+    : 0
 
   const actionAcc = s.actionCorrect / totalQ
   const groundedAcc = s.groundedAnswerCorrect / totalQ
@@ -476,8 +580,13 @@ for (const variant of VARIANTS) {
     recall5: (recall5 * 100).toFixed(2) + '%',
     mrr: mrr.toFixed(4),
     citationAccuracy: (citationAcc * 100).toFixed(2) + '%',
+    citationPrecisionMacro: (citationPrecMacro * 100).toFixed(2) + '%',
+    multiIntentFullRecall: (multiIntentFullRecall * 100).toFixed(2) + '%',
+    multiIntentCitPrec: (multiIntentCitPrec * 100).toFixed(2) + '%',
     actionAccuracy: (actionAcc * 100).toFixed(2) + '%',
     groundedAnswerAccuracy: (groundedAcc * 100).toFixed(2) + '%',
+    handoffPrecision: (handoffPrec * 100).toFixed(2) + '%',
+    handoffRecall: (handoffRec * 100).toFixed(2) + '%',
     handoffF1: (handoffF1 * 100).toFixed(2) + '%',
     refusalF1: (refusalF1 * 100).toFixed(2) + '%',
     hallucinations: s.hallucinations,
@@ -518,6 +627,7 @@ for (const g of groups) {
   const b0Acc = ((statsMap.B0.groupStats[g].actionCorrect / gTotal) * 100).toFixed(1) + '%'
   const b1Acc = ((statsMap.B1.groupStats[g].actionCorrect / gTotal) * 100).toFixed(1) + '%'
   const b2Acc = ((statsMap.B2.groupStats[g].actionCorrect / gTotal) * 100).toFixed(1) + '%'
+  const b3Acc = ((statsMap.B3.groupStats[g].actionCorrect / gTotal) * 100).toFixed(1) + '%'
 
   groupRows.push({
     group: g,
@@ -525,6 +635,7 @@ for (const g of groups) {
     b0: b0Acc,
     b1: b1Acc,
     b2: b2Acc,
+    b3: b3Acc,
   })
 }
 console.table(groupRows)
@@ -552,14 +663,14 @@ function writeCsv(path, data) {
   writeFileSync(path, '\ufeff' + lines.join('\n') + '\n', 'utf8')
 }
 
-writeCsv(join(here, 'results-summary.csv'), summaryRows)
-writeCsv(join(here, 'results-per-group.csv'), groupRows)
-writeCsv(join(here, 'results-per-question.csv'), perQuestionLog)
-writeCsv(join(here, 'failure-cases.csv'), failureCasesLog)
+writeCsv(join(here, `${outPrefix}-summary.csv`), summaryRows)
+writeCsv(join(here, `${outPrefix}-per-group.csv`), groupRows)
+writeCsv(join(here, `${outPrefix}-per-question.csv`), perQuestionLog)
+writeCsv(join(here, `${outPrefix}-failure-cases.csv`), failureCasesLog)
 
 console.log('\n[SUCCESS] Wrote output files:')
-console.log(' - eval/results-summary.csv')
-console.log(' - eval/results-per-group.csv')
-console.log(' - eval/results-per-question.csv')
-console.log(' - eval/failure-cases.csv')
+console.log(` - eval/${outPrefix}-summary.csv`)
+console.log(` - eval/${outPrefix}-per-group.csv`)
+console.log(` - eval/${outPrefix}-per-question.csv`)
+console.log(` - eval/${outPrefix}-failure-cases.csv`)
 console.log(`\nTổng số trường hợp thất bại được ghi nhận: ${failureCasesLog.length}`)
